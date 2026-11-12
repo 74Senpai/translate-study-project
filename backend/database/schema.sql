@@ -54,6 +54,8 @@ CREATE TABLE IF NOT EXISTS public.words (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     word_text VARCHAR(255) NOT NULL,
     is_validated BOOLEAN NOT NULL DEFAULT FALSE,
+    validation_status VARCHAR(30) DEFAULT 'unverified',
+    has_meaning BOOLEAN DEFAULT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     validated_at TIMESTAMPTZ,
@@ -524,3 +526,65 @@ BEGIN
       AND LOWER(w.word_text) = LOWER(p_word);
 END;
 $$ LANGUAGE plpgsql;
+
+
+-- =========================================================
+-- 21. AI Vocabulary Proficiency Analysis Cache
+-- Lưu kết quả phân tích trình độ từ vựng cá nhân hóa bằng AI
+-- =========================================================
+CREATE TABLE IF NOT EXISTS public.user_vocab_analysis (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    cefr_level VARCHAR(50) NOT NULL,
+    estimated_vocab_size INTEGER NOT NULL DEFAULT 0,
+    active_vocab_size INTEGER NOT NULL DEFAULT 0,
+    passive_vocab_size INTEGER NOT NULL DEFAULT 0,
+    accuracy_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0,
+    retention_score NUMERIC(5, 2) NOT NULL DEFAULT 0.0,
+    level_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+    strengths JSONB NOT NULL DEFAULT '[]'::jsonb,
+    weaknesses JSONB NOT NULL DEFAULT '[]'::jsonb,
+    error_patterns JSONB NOT NULL DEFAULT '[]'::jsonb,
+    recommendations JSONB NOT NULL DEFAULT '[]'::jsonb,
+    suggested_themes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    raw_summary TEXT,
+    analyzed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT user_vocab_analysis_user_unique UNIQUE (user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_vocab_analysis_user_id
+    ON public.user_vocab_analysis(user_id);
+
+
+-- =========================================================
+-- 21. AI Vocabulary Proficiency Analysis Cache
+-- Lưu kết quả phân tích trình độ từ vựng cá nhân hóa bằng AI
+-- =========================================================
+CREATE TABLE IF NOT EXISTS public.user_vocab_analysis (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    cefr_level VARCHAR(50) NOT NULL,
+    estimated_vocab_size INTEGER NOT NULL DEFAULT 0,
+    active_vocab_size INTEGER NOT NULL DEFAULT 0,
+    passive_vocab_size INTEGER NOT NULL DEFAULT 0,
+    accuracy_rate NUMERIC(5, 2) NOT NULL DEFAULT 0.0,
+    retention_score NUMERIC(5, 2) NOT NULL DEFAULT 0.0,
+    level_breakdown JSONB NOT NULL DEFAULT '{}'::jsonb,
+    strengths JSONB NOT NULL DEFAULT '[]'::jsonb,
+    weaknesses JSONB NOT NULL DEFAULT '[]'::jsonb,
+    error_patterns JSONB NOT NULL DEFAULT '[]'::jsonb,
+    recommendations JSONB NOT NULL DEFAULT '[]'::jsonb,
+    suggested_themes JSONB NOT NULL DEFAULT '[]'::jsonb,
+    raw_summary TEXT,
+    analyzed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT user_vocab_analysis_user_unique UNIQUE (user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_vocab_analysis_user_id
+    ON public.user_vocab_analysis(user_id);

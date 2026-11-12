@@ -12,6 +12,7 @@ from loguru import logger
 from src.core.supabase import get_system_client, get_supabase
 from src.middleware.auth import get_current_user
 from src.translate.services.ipa_service import get_ipa_service
+from src.translate.services.ai_vocab_assistant import get_ai_vocab_assistant
 
 
 router = APIRouter(prefix="/user", tags=["user"])
@@ -39,6 +40,16 @@ class PersonalWordUpdateRequest(BaseModel):
     personal_context: Optional[str] = None
     encountered_count: Optional[int] = None
     translated_count: Optional[int] = None
+
+
+class DeleteWordsOptionRequest(BaseModel):
+    option: str = Field(..., description="Tùy chọn xóa: 'unverified' (Chưa xác thực), 'no_meaning' (Không có nghĩa), 'all' (Xóa hết)")
+
+
+class AIVerifyRequest(BaseModel):
+    batch_limit: Optional[int] = Field(30, ge=1, le=100)
+    words: Optional[List[str]] = Field(None, description="Danh sách từ cụ thể nếu muốn xác thực lẻ")
+
 
 
 # ── PROFILE ENDPOINTS ────────────────────────────────────────────────────────
@@ -75,36 +86,21 @@ async def get_user_profile(
     except Exception as e:
         logger.debug(f"Count words notice: {e}")
 
-    # 3. Thống kê các Leitner box và số lượng từ trong mỗi box của user (Spaced Repetition)
+    # 3. Thống kê các Leitner box (sử dụng cùng FlashcardService với flashcard bên ngoài để số liệu đồng nhất 100%)
     leitner_box_stats: Dict[str, int] = {}
+    leitner_ready_boxes: Dict[str, int] = {}
     box_details: List[Dict[str, Any]] = []
+    leitner_queues: List[Dict[str, Any]] = []
     total_leitner_words = 0
     try:
-        loop_res = client.table("repetition_loops").select("loop_order, day_repetition").order("loop_order").execute()
-        configured_boxes: Dict[int, int] = {}
-        if loop_res and loop_res.data:
-            configured_boxes = {l.get("loop_order", idx + 1): l.get("day_repetition", 1) for idx, l in enumerate(loop_res.data)}
-        if not configured_boxes:
-            configured_boxes = {1: 1, 2: 2, 3: 5, 4: 8, 5: 14}
-
-        box_counts = {str(b): 0 for b in configured_boxes.keys()}
-
-        prog_res = client.table("user_sense_progress").select("current_repetition_id").eq("user_id", user_id).execute()
-        if prog_res and prog_res.data:
-            for row in prog_res.data:
-                b_num = row.get("current_repetition_id") or 1
-                b_key = str(b_num)
-                box_counts[b_key] = box_counts.get(b_key, 0) + 1
-                total_leitner_words += 1
-
-        for box_num, day_rep in sorted(configured_boxes.items()):
-            b_key = str(box_num)
-            box_details.append({
-                "box": box_num,
-                "day_repetition": day_rep,
-                "count": box_counts.get(b_key, 0)
-            })
-        leitner_box_stats = box_counts
+        from src.flashcard.services.flashcard_service import FlashcardService
+        fc_svc = FlashcardService()
+        l_stats = await fc_svc.get_user_leitner_stats(user_id=user_id)
+        leitner_box_stats = l_stats.get("boxes", {})
+        leitner_ready_boxes = l_stats.get("ready_boxes", {})
+        box_details = l_stats.get("box_details", [])
+        leitner_queues = l_stats.get("queues", [])
+        total_leitner_words = l_stats.get("total_words", 0)
     except Exception as e:
         logger.debug(f"Count leitner boxes notice: {e}")
 
@@ -119,7 +115,9 @@ async def get_user_profile(
         "total_words_translated": total_words_translated,
         "unique_words_count": unique_words_count,
         "leitner_box_stats": leitner_box_stats,
+        "leitner_ready_boxes": leitner_ready_boxes,
         "leitner_box_details": box_details,
+        "leitner_queues": leitner_queues,
         "total_leitner_words": total_leitner_words
     }
 
@@ -218,11 +216,12 @@ async def get_user_words(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     sort_by: str = Query("last_seen", description="Sắp xếp theo: last_seen, encountered, translated, word"),
+    status_filter: Optional[str] = Query(None, description="Lọc theo trạng thái: all, verified, unverified, no_meaning"),
     user: dict = Depends(get_current_user),
     client: Client = Depends(get_system_client)
 ):
     """
-    Lấy danh sách các từ đã gặp, số lần dịch và bản dịch cá nhân của người dùng.
+    Lấy danh sách các từ đã gặp, số lần dịch và bản dịch cá nhân của người dùng kèm trạng thái xác thực.
     """
     user_id = user.get("sub") or user.get("id")
     if not user_id:
@@ -244,7 +243,7 @@ async def get_user_words(
     else:
         query = query.order("last_seen", desc=True)
 
-    # Count total matching rows (before applying range)
+    # Count total matching rows
     count_query = client.table("user_word_statistics").select("id", count="exact").eq("user_id", user_id)
     if search and search.strip():
         count_query = count_query.ilike("word", f"%{search.strip().lower()}%")
@@ -258,9 +257,18 @@ async def get_user_words(
     words_list = [item["word"] for item in items if item.get("word")]
     notes_map = {}
     senses_map = {}
+    words_info_map = {}
 
     if words_list:
         try:
+            # Lấy thông tin từ bảng words (xác thực, validation_status)
+            w_res = client.table("words").select(
+                "id, word_text, is_validated, validation_status, has_meaning"
+            ).in_("word_text", words_list).execute()
+            if w_res and w_res.data:
+                for w in w_res.data:
+                    words_info_map[w["word_text"].lower()] = w
+
             # Lấy senses để có nghĩa tiếng Việt mặc định
             s_res = client.table("senses").select(
                 "id, meaning_vi, definition_en, ipa, words!inner(word_text)"
@@ -288,9 +296,28 @@ async def get_user_words(
     enriched_items = []
     for item in items:
         w_text = (item.get("word") or "").lower()
+        w_rec = words_info_map.get(w_text) or {}
         sense = senses_map.get(w_text, {})
         sense_id = sense.get("id")
         note = notes_map.get(sense_id, {}) if sense_id else {}
+
+        # Xác định trạng thái xác thực
+        val_status = w_rec.get("validation_status")
+        is_validated = bool(w_rec.get("is_validated", False))
+        has_meaning = w_rec.get("has_meaning")
+
+        if val_status == "no_meaning" or has_meaning is False:
+            computed_status = "no_meaning"
+        elif is_validated and val_status == "verified":
+            computed_status = "verified"
+        elif not sense.get("meaning_vi") and not note.get("meaning_note") and not is_validated:
+            computed_status = "no_meaning"
+        else:
+            computed_status = "unverified"
+
+        # Lọc theo status nếu có filter
+        if status_filter and status_filter != "all" and computed_status != status_filter:
+            continue
 
         enriched_items.append({
             "id": item.get("id"),
@@ -305,7 +332,10 @@ async def get_user_words(
             "personal_translation": note.get("meaning_note") or "",
             "personal_context": note.get("context") or "",
             "sense_id": sense_id,
-            "note_id": note.get("id")
+            "note_id": note.get("id"),
+            "is_validated": is_validated,
+            "validation_status": computed_status,
+            "has_meaning": has_meaning if has_meaning is not None else (computed_status != "no_meaning")
         })
 
     return {
@@ -551,6 +581,142 @@ async def delete_personal_word(
         "success": True,
         "message": f"Đã xóa từ '{clean_w}' khỏi kho từ cá nhân."
     }
+
+
+# ── AI VERIFY & BULK CLEANUP ENDPOINTS ────────────────────────────────────────
+
+@router.post("/words/ai-verify")
+async def ai_verify_user_words(
+    payload: AIVerifyRequest = AIVerifyRequest(),
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Chạy xác thực các từ vựng thu thập được của user bằng AI:
+    - Quét các từ chưa xác thực (hoặc danh sách từ truyền lên).
+    - AI kiểm tra tính hợp lệ, nghĩa tiếng Việt, IPA, cấp độ CEFR.
+    - Cập nhật trạng thái xác thực và bổ sung senses nếu thiếu.
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    assistant = get_ai_vocab_assistant()
+    try:
+        result = await assistant.verify_user_words(
+            user_id=user_id,
+            client=client,
+            batch_limit=payload.batch_limit or 30,
+            specific_words=payload.words
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Error during AI word verification: {e}")
+        raise HTTPException(status_code=500, detail=f"Lỗi khi chạy AI xác thực từ vựng: {str(e)}")
+
+
+@router.get("/words/delete-options-count")
+async def get_delete_options_count(
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Thống kê số lượng từ theo từng tùy chọn xóa:
+    - unverified: số từ chưa được xác thực
+    - no_meaning: số từ không có nghĩa hoặc lỗi
+    - all: toàn bộ số từ trong kho
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    assistant = get_ai_vocab_assistant()
+    try:
+        counts = assistant.get_delete_options_count(user_id=user_id, client=client)
+        return counts
+    except Exception as e:
+        logger.error(f"Error fetching delete counts: {e}")
+        raise HTTPException(status_code=500, detail="Không thể lấy thống kê tùy chọn xóa.")
+
+
+@router.post("/words/delete-by-option")
+async def delete_words_by_option(
+    payload: DeleteWordsOptionRequest,
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Xóa từ vựng cá nhân theo tùy chọn:
+    - 'unverified': Xóa các từ chưa xác thực
+    - 'no_meaning': Xóa các từ không có nghĩa / từ lỗi
+    - 'all': Xóa hết toàn bộ kho từ vựng
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    opt = payload.option.strip().lower()
+    if opt not in ["unverified", "no_meaning", "all"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Tùy chọn không hợp lệ. Chọn một trong các mục: 'unverified', 'no_meaning', 'all'."
+        )
+
+    assistant = get_ai_vocab_assistant()
+    try:
+        res = assistant.delete_words_by_option(user_id=user_id, option=opt, client=client)
+        return res
+    except Exception as e:
+        logger.error(f"Error deleting words by option '{opt}': {e}")
+        raise HTTPException(status_code=500, detail=f"Lỗi khi xóa từ: {str(e)}")
+
+
+# ── AI PERSONALIZED VOCABULARY PROFICIENCY ANALYSIS ──────────────────────────
+
+@router.get("/profile/ai-analysis")
+async def get_user_ai_analysis(
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Lấy kết quả phân tích trình độ từ vựng cá nhân hóa bằng AI đã lưu gần nhất.
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    assistant = get_ai_vocab_assistant()
+    analysis = assistant.get_cached_analysis(user_id=user_id, client=client)
+    if not analysis:
+        return {"analyzed": False, "data": None}
+
+    return {"analyzed": True, "data": analysis}
+
+
+@router.post("/profile/ai-analysis")
+async def trigger_user_ai_analysis(
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Kích hoạt phân tích AI cá nhân hóa mới:
+    - Thu thập toàn bộ dữ liệu từ vựng trong kho
+    - Lấy dữ liệu học đúng/sai từ Leitner box và lịch sử làm bài Flashcard
+    - Dự đoán trình độ CEFR, vốn từ ước tính, điểm mạnh, điểm yếu
+    - Đưa ra đề xuất lộ trình và chủ đề học tập phù hợp
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    assistant = get_ai_vocab_assistant()
+    try:
+        analysis = await assistant.analyze_user_proficiency(user_id=user_id, client=client)
+        return {"analyzed": True, "data": analysis}
+    except Exception as e:
+        logger.error(f"Error generating AI profile analysis: {e}")
+        raise HTTPException(status_code=500, detail=f"Lỗi khi phân tích AI cá nhân hóa: {str(e)}")
+
 
 
 
