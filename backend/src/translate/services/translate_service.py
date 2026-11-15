@@ -1,17 +1,16 @@
 from collections.abc import AsyncGenerator
 from loguru import logger
-from src.translate.manager.translate_engine_manager import TranslateEngineManager
+from src.translate.manager.translate_engine_manager import (
+    TranslateEngineManager,
+    get_translate_engine_manager,
+)
 from src.translate.models.translate_model import TranslateMode, TranslateResponse
 from src.translate.models.input_chunk_model import Chunk
 
 
 class TranslateService:
-    def __init__(self):
-        self.engine_manager = TranslateEngineManager()
-        try:
-            self.engine_manager.switch_available_engine()
-        except Exception as e:
-            logger.warning(f"Could not switch engine during init: {e}")
+    def __init__(self, engine_manager: TranslateEngineManager | None = None):
+        self.engine_manager = engine_manager or get_translate_engine_manager()
 
     async def translate(self, source: TranslateMode, chunks: list[Chunk]) -> AsyncGenerator[TranslateResponse, None]:
         if not chunks:

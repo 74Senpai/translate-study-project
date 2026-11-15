@@ -32,12 +32,16 @@ from nltk.wsd import lesk
 import asyncio
 
 from src.config import get_settings
-from src.translate.manager.translate_engine_manager import TranslateEngineManager
+from src.translate.manager.translate_engine_manager import (
+    TranslateEngineManager,
+    get_translate_engine_manager,
+)
 from src.translate.models.translate_model import TranslateMode
 from src.translate.models.vocab_model import VocabItem, VocabAnalysisResponse
 from src.translate.repositories.vocab_repository import VocabRepository
 from src.translate.services.embedding_service import EmbeddingService
 from src.translate.services.ipa_service import IpaService, get_ipa_service
+from src.translate.services.word_filter import is_valid_english_word, is_obvious_typo_or_noise
 
 LOCATION_NER_LABELS = {"GPE", "LOC", "FAC"}
 KEEP_ORIGINAL_NER_LABELS = {
@@ -70,7 +74,7 @@ class VocabService:
     ):
         self.repo = repo or VocabRepository()
         self.embedding_service = embedding_service or EmbeddingService(spacy_model=spacy_model)
-        self.engine_manager = engine_manager or TranslateEngineManager()
+        self.engine_manager = engine_manager or get_translate_engine_manager()
         self.ipa_service = ipa_service or get_ipa_service()
         self.nlp = None
         try:
@@ -267,6 +271,7 @@ class VocabService:
                     source_lang=source_lang,
                     is_phrase=is_phrase,
                     pos=pos_tag,
+                    is_proper_noun=is_proper_noun,
                 )
                 vocab_items.append(item)
                 # For translation: use SpaCy lemma (base form) for single words, display_word for phrases
@@ -315,6 +320,7 @@ class VocabService:
                     is_translated=is_translated,
                     source_lang=source_lang,
                     is_phrase=is_phrase,
+                    is_proper_noun=is_proper_noun,
                     is_trusted=True,
                     wsd_method_scores=None,
                     pos=pos_tag,
@@ -517,6 +523,7 @@ class VocabService:
                 is_translated=is_translated,
                 source_lang=source_lang,
                 is_phrase=is_phrase,
+                is_proper_noun=is_proper_noun,
                 is_trusted=is_trusted,
                 wsd_method_scores=synset_method_details.get(best_synset_name),
                 pos=pos_tag,
@@ -534,13 +541,19 @@ class VocabService:
         )
         saved_items = []
         for item in vocab_items:
-            # Chỉ lưu các từ vựng đã đi qua typo (bỏ qua từ sai chính tả)
             clean_w = item.word.strip().lower()
-            if self._spell and not item.is_phrase and not item.is_proper_noun:
-                # Nếu từ là từ đơn và bị spellchecker đánh dấu là unknown (lỗi typo) thì không lưu vào kho từ
-                if clean_w in self._spell.unknown([clean_w]):
-                    logger.info(f"Bỏ qua từ có lỗi chính tả, không lưu vào kho từ cá nhân: '{item.word}'")
-                    continue
+
+            # Lọc bỏ từ rõ ràng là rác / lỗi chính tả / tiếng Việt / cắt cụt
+            if is_obvious_typo_or_noise(clean_w):
+                logger.info(f"Bỏ qua từ sai cú pháp/chính tả/tiếng Việt, không lưu vào kho từ: '{item.word}'")
+                continue
+
+            is_prop = getattr(item, "is_proper_noun", False) or item.pos == "PROPN"
+
+            # Nếu không phải tên riêng hợp lệ, kiểm tra toàn diện qua từ điển / spellchecker
+            if not is_prop and not is_valid_english_word(clean_w, spell_checker=self._spell):
+                logger.info(f"Bỏ qua từ không có nghĩa tiếng Anh hợp lệ: '{item.word}'")
+                continue
 
             if not item.ipa:
                 item.ipa = self.ipa_service.get_ipa(item.word)
@@ -770,6 +783,12 @@ class VocabService:
                 if not ent.text.strip():
                     continue
 
+                # Lọc bỏ nếu thực chất là typo / chuỗi phím / từ tiếng Việt
+                if is_obvious_typo_or_noise(ent.text):
+                    for idx in range(ent.start, ent.end):
+                        used_indices.add(idx)
+                    continue
+
                 # Skip temporal/numerical entities from vocab analysis
                 if ent.label_ in SKIP_NER_LABELS:
                     for idx in range(ent.start, ent.end):
@@ -898,6 +917,10 @@ class VocabService:
 
                 if token.pos_ == "PROPN":
                     # Standalone proper noun (not caught by NER entities) -> Tên riêng giữ nguyên
+                    if is_obvious_typo_or_noise(token.text):
+                        used_indices.add(idx)
+                        continue
+
                     targets.append({
                         "idx": idx,
                         "span_len": 1,
@@ -917,6 +940,11 @@ class VocabService:
                     })
                     used_indices.add(idx)
                 elif token.pos_ in ("NOUN", "VERB", "ADJ", "ADV"):
+                    # Lọc bỏ nếu là typo / rác / từ tiếng Việt
+                    if is_obvious_typo_or_noise(token.lemma_.lower()):
+                        used_indices.add(idx)
+                        continue
+
                     targets.append({
                         "idx": idx,
                         "span_len": 1,
@@ -1271,8 +1299,14 @@ class VocabService:
                 meanings = self._verify_against_translation(meanings, translated_sentence)
 
             contextual_meaning = ", ".join(meanings[:3]) if meanings else None
-            if not contextual_meaning and item.pos == "PROPN":
-                contextual_meaning = word
+            if not contextual_meaning:
+                if item.pos == "PROPN":
+                    contextual_meaning = word
+                else:
+                    # Fallback dịch trực tiếp từ gốc để đảm bảo luôn có nghĩa tiếng Việt
+                    fb_meanings = await self._translate_term(word, "en", "vi")
+                    if fb_meanings:
+                        contextual_meaning = ", ".join(fb_meanings[:3])
             for grouped_item in grouped_requests[(word.casefold(), definition)]:
                 grouped_item.contextual_meaning = contextual_meaning
 
@@ -1281,23 +1315,22 @@ class VocabService:
         word: str,
         synset_name: str,
         best_substitutes: List[str],
-        definition: str,
-        sentence_text: str,
+        definition: str = "",
+        sentence_text: str = "",
         translated_sentence: Optional[str] = None,
         pos_tag: str = "",
     ) -> List[str]:
         """
-        Build Vietnamese meanings via manager using synonyms/definition probes.
+        Build Vietnamese meanings via manager using synonyms probes.
         Normalizes synonyms to base lemma form before using as translation probes.
         Translates candidate probes in batch or individually through manager.
+        Does NOT use full definition text as probe to avoid polluting word meanings with definitions.
         """
         candidates: List[str] = []
-        # best_substitutes are WordNet lemmas — already in base form, use directly as probes
-        probes = list(best_substitutes[:2])
-        if definition:
-            probes = probes + [" ".join(definition.split()[:5])]
+        # best_substitutes are WordNet lemmas — filter out multi-word or empty
+        probes = [s for s in best_substitutes if s and s.strip() and len(s.split()) <= 2][:2]
 
-        # Translate probes via manager in batch
+        # Translate synonym probes via manager in batch
         if probes:
             probe_results = await self._translate_terms_batch(
                 terms=probes,
@@ -1306,10 +1339,13 @@ class VocabService:
             )
             for p_tokens in probe_results:
                 if p_tokens:
-                    candidates.extend(p_tokens)
-                    break
+                    # Lọc bỏ các token quá dài (tránh trường hợp trả về cả câu/đoạn)
+                    clean_tokens = [t for t in p_tokens if len(t.split()) <= 3]
+                    if clean_tokens:
+                        candidates.extend(clean_tokens)
+                        break
 
-        # Fallback to single term translation via manager if candidates empty
+        # Fallback to direct word translation via manager if candidates empty
         if not candidates and word:
             candidates = await self._translate_term(word, "en", "vi")
 
@@ -1340,6 +1376,7 @@ class VocabService:
         source_lang: Optional[str] = None,
         is_phrase: bool = False,
         pos: Optional[str] = None,
+        is_proper_noun: bool = False,
     ) -> VocabItem:
         return VocabItem(
             word=word,
@@ -1354,6 +1391,7 @@ class VocabService:
             is_translated=is_translated,
             source_lang=source_lang,
             is_phrase=is_phrase,
+            is_proper_noun=is_proper_noun,
             is_trusted=True,
             wsd_method_scores=None,
             pos=pos,
@@ -1368,6 +1406,7 @@ class VocabService:
         is_translated: bool = False,
         source_lang: Optional[str] = None,
         is_phrase: bool = False,
+        is_proper_noun: bool = False,
     ) -> VocabItem:
         return VocabItem(
             word=word,
@@ -1382,6 +1421,7 @@ class VocabService:
             is_translated=is_translated,
             source_lang=source_lang,
             is_phrase=is_phrase,
+            is_proper_noun=is_proper_noun,
             is_trusted=False,
             wsd_method_scores=None,
             pos=pos_tag,

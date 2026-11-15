@@ -41,10 +41,39 @@ class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
     mongodb_db_name: str = "translate_db"
 
-    ai_translate_enable: bool = False
-    gemini_api_key: str = ""
-    gemini_model: str = ""
+    # AI Feature Toggles (Bật/tắt riêng từng tác vụ AI)
+    ai_translate_enable: bool = True
+    ai_verify_enable: bool = True
+    ai_analysis_enable: bool = True
+    ai_admin_enable: bool = True
+
+    # Dedicated Gemini API Keys
+    gemini_api_key_translate: str = ""    # 1 API cho việc dịch
+    gemini_api_key_analysis: str = ""     # 1 API cho việc phân tích, xác thực
+    gemini_api_key_admin: str = ""        # 1 API cho ADMIN
+    gemini_api_key_backup: str = ""       # 1 API dự phòng
+    gemini_api_key: str = ""              # API key mặc định
+    gemini_model: str = "gemini-2.5-flash"
     ai_daily_limit: int = 500
+
+    def get_gemini_key(self, purpose: str = "default") -> str:
+        """
+        Lấy API key phù hợp theo mục đích sử dụng với cơ chế fallback thông minh:
+        - translate: gemini_api_key_translate -> gemini_api_key_backup -> gemini_api_key
+        - analysis / verify: gemini_api_key_analysis -> gemini_api_key_backup -> gemini_api_key
+        - admin: gemini_api_key_admin -> gemini_api_key_backup -> gemini_api_key
+        - backup / default: gemini_api_key_backup -> gemini_api_key
+        """
+        p = purpose.lower().strip()
+        key = ""
+        if p in ("translate", "translation"):
+            key = self.gemini_api_key_translate
+        elif p in ("analysis", "verify", "verification", "vocab"):
+            key = self.gemini_api_key_analysis
+        elif p in ("admin", "flashcard"):
+            key = self.gemini_api_key_admin
+
+        return key or self.gemini_api_key_backup or self.gemini_api_key
 
     envit5_enable: bool = True
     envit5_model_name: str = "VietAI/envit5-translation"

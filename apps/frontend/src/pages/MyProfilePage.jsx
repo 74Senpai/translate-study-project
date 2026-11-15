@@ -30,6 +30,9 @@ import {
   Target,
   Compass,
   Filter,
+  ChevronDown,
+  ChevronUp,
+  Volume2,
 } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
@@ -71,6 +74,7 @@ export default function MyProfilePage() {
 
   // AI Verification State
   const [aiVerifying, setAiVerifying] = useState(false);
+  const [addingIpa, setAddingIpa] = useState(false);
 
   // Delete By Option Modal State
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
@@ -84,12 +88,46 @@ export default function MyProfilePage() {
   const [analyzingAi, setAnalyzingAi] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(true);
 
-  // Leitner Box Stats
+  // Leitner Box Stats & Collapse State (mặc định thu nhỏ)
   const [leitnerStats, setLeitnerStats] = useState(null);
+  const [leitnerExpanded, setLeitnerExpanded] = useState(false);
+
+  // Personalized AI Analysis Collapse State (mặc định thu nhỏ)
+  const [aiExpanded, setAiExpanded] = useState(false);
+
+  // Word Detail Modal
+  const [wordDetailOpen, setWordDetailOpen] = useState(false);
+  const [wordDetailData, setWordDetailData] = useState(null);
+  const [loadingWordDetail, setLoadingWordDetail] = useState(false);
+  const [enrichingWord, setEnrichingWord] = useState(null);
 
   // Dynamic Flashcard Set for box sessions
   const [dynamicSetId, setDynamicSetId] = useState(null);
   const [startingBox, setStartingBox] = useState(null);
+
+  // Helper lấy thống kê nhanh cho 1 box
+  const getBoxStats = (boxNumber) => {
+    const bDetail = (
+      leitnerStats?.box_details ||
+      profile?.leitner_box_details ||
+      []
+    ).find((d) => d.box === boxNumber);
+    const readyCount =
+      bDetail?.ready_count ??
+      (leitnerStats?.ready_boxes || profile?.leitner_ready_boxes)?.[
+        String(boxNumber)
+      ] ??
+      0;
+    const totalCount =
+      bDetail?.count ??
+      (leitnerStats?.boxes || profile?.leitner_box_stats)?.[
+        String(boxNumber)
+      ] ??
+      0;
+    const inQueueCount =
+      bDetail?.in_queue_count ?? Math.max(0, totalCount - readyCount);
+    return { readyCount, totalCount, inQueueCount, bDetail };
+  };
 
   // Toast feedback
   const [toast, setToast] = useState(null);
@@ -110,6 +148,16 @@ export default function MyProfilePage() {
       setProfile(data);
       setEditDisplayName(data.full_name || "");
       setEditUsername(data.username || "");
+      // Đồng bộ sẵn leitnerStats từ profile nếu có để giao diện sẵn sàng ngay lập tức
+      if (data.leitner_box_stats || data.leitner_box_details) {
+        setLeitnerStats((prev) => prev || {
+          boxes: data.leitner_box_stats,
+          ready_boxes: data.leitner_ready_boxes,
+          box_details: data.leitner_box_details,
+          queues: data.leitner_queues,
+          total_words: data.total_leitner_words || 0,
+        });
+      }
     } catch (err) {
       console.error("Error fetching user profile:", err);
     } finally {
@@ -222,6 +270,23 @@ export default function MyProfilePage() {
     }
   };
 
+  const handleBatchAddIpa = async () => {
+    setAddingIpa(true);
+    try {
+      const { data } = await axiosInstance.post("/user/words/add-ipa");
+      showToast(data.message || `Đã cập nhật IPA cho ${data.updated_count || 0} từ.`, "success");
+      fetchWords(wordsPage, wordsStatusFilter);
+    } catch (err) {
+      console.error("Batch add IPA error:", err);
+      showToast(
+        err.response?.data?.detail || "Lỗi khi bổ sung phiên âm IPA cho từ vựng.",
+        "error"
+      );
+    } finally {
+      setAddingIpa(false);
+    }
+  };
+
   const fetchAiAnalysis = async () => {
     setLoadingAnalysis(true);
     try {
@@ -329,17 +394,43 @@ export default function MyProfilePage() {
     }
   };
 
+  // Progressive / Phased Loading: Tách thứ tự tải từ trên xuống dưới
   useEffect(() => {
-    if (isAuthenticated) {
-      Promise.all([
-        fetchProfile(),
-        fetchLeitnerStats(),
-        fetchDynamicSet(),
-        fetchDeleteCounts(),
-        fetchAiAnalysis(),
-      ]);
-      fetchWords(1);
-    }
+    if (!isAuthenticated) return;
+
+    let isMounted = true;
+
+    const runProgressiveLoad = async () => {
+      // Tầng 1 (Đầu tiên): Tải profile cơ bản để hiển thị Header & Quick Stats ngay lập tức
+      try {
+        await fetchProfile();
+      } catch (err) {
+        console.error("Progressive load - Phase 1 profile error:", err);
+      }
+
+      if (!isMounted) return;
+
+      // Tầng 2: Tải Flashcard Dynamic Set & đồng bộ Leitner Stats (chạy ngầm sau Tầng 1)
+      Promise.allSettled([fetchLeitnerStats(), fetchDynamicSet()]).catch((e) =>
+        console.debug("Progressive load - Phase 2 leitner notice:", e)
+      );
+
+      // Tầng 3: Tải AI Analysis (chạy ngầm, không block giao diện chính)
+      fetchAiAnalysis().catch((e) =>
+        console.debug("Progressive load - Phase 3 AI notice:", e)
+      );
+
+      // Tầng 4: Tải danh sách từ cá nhân
+      fetchWords(1).catch((e) =>
+        console.debug("Progressive load - Phase 4 words notice:", e)
+      );
+    };
+
+    runProgressiveLoad();
+
+    return () => {
+      isMounted = false;
+    };
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -492,6 +583,41 @@ export default function MyProfilePage() {
     } catch (err) {
       console.error("Delete word error:", err);
       showToast("Lỗi khi xóa từ.", "error");
+    }
+  };
+
+  // Open word detail modal
+  const handleOpenWordDetail = async (wordText) => {
+    setLoadingWordDetail(true);
+    setWordDetailOpen(true);
+    setWordDetailData(null);
+    try {
+      const { data } = await axiosInstance.get(`/user/words/${encodeURIComponent(wordText)}/details`);
+      setWordDetailData(data);
+    } catch (err) {
+      console.error("Word detail error:", err);
+      showToast("Không thể tải thông tin chi tiết từ.", "error");
+      setWordDetailOpen(false);
+    } finally {
+      setLoadingWordDetail(false);
+    }
+  };
+
+  // Enrich / update word data from WordNet
+  const handleEnrichWord = async (wordText) => {
+    setEnrichingWord(wordText);
+    try {
+      const { data } = await axiosInstance.post(`/user/words/${encodeURIComponent(wordText)}/enrich`);
+      showToast(data.message || `Đã cập nhật dữ liệu cho '${wordText}'!`, "success");
+      // If detail modal is open for this word, refresh its data
+      if (wordDetailOpen && wordDetailData?.word === wordText) {
+        setWordDetailData(data);
+      }
+      fetchWords(wordsPage, wordsStatusFilter);
+    } catch (err) {
+      showToast(err.response?.data?.detail || "Lỗi khi cập nhật từ.", "error");
+    } finally {
+      setEnrichingWord(null);
     }
   };
 
@@ -651,7 +777,7 @@ export default function MyProfilePage() {
 
         {/* Section: Chọn Leitner Box để làm Flashcard */}
         <div className="bg-gradient-to-br from-indigo-900/5 via-purple-900/5 to-slate-50 rounded-[2rem] border border-indigo-100 p-6 md:p-8">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-4">
             <div>
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-xs">
@@ -662,225 +788,253 @@ export default function MyProfilePage() {
                 </h2>
               </div>
               <p className="text-xs text-slate-500 font-medium mt-1.5 m-0">
-                Chọn box cụ thể để bắt đầu bài học flashcard tự động tạo từ kho
-                từ của bạn. Thẻ và câu hỏi tuân thủ theo thuật toán Spaced
-                Repetition.
+                Hệ thống 5 hộp ghi nhớ Spaced Repetition (SRS) giúp chuyển từ vựng vào trí nhớ dài hạn.
               </p>
             </div>
+
+            {/* Nút dropdown thu nhỏ / mở rộng Leitner Boxes */}
+            <button
+              type="button"
+              onClick={() => setLeitnerExpanded(!leitnerExpanded)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border border-indigo-200/80 hover:bg-indigo-50/50 hover:border-indigo-300 text-indigo-900 text-xs font-black transition-all shadow-xs cursor-pointer shrink-0"
+            >
+              <span>{leitnerExpanded ? "Thu nhỏ các Box" : "Mở rộng 5 Box"}</span>
+              {leitnerExpanded ? (
+                <ChevronUp className="w-4 h-4 text-indigo-600" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-indigo-600" />
+              )}
+            </button>
           </div>
 
-          {/* Sơ đồ Hàng Đợi Chuyển Giao Giữa Các Box (Ẩn từ để bảo mật ôn tập) */}
-          <div className="mb-6 p-4 bg-white/90 border border-slate-200/80 rounded-2xl shadow-xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 text-xs font-black text-slate-700">
-              <span className="flex items-center gap-1.5 text-indigo-950 uppercase tracking-wider">
-                <Clock className="w-4 h-4 text-indigo-600" />
-                Hàng đợi chuyển giao giữa các Box:
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-2">
-              {[1, 2, 3, 4, 5].map((b) => {
-                const isLast = b === 5;
-                const nextB = b + 1;
-                const bDetail = (
-                  leitnerStats?.box_details ||
-                  profile?.leitner_box_details ||
-                  []
-                ).find((d) => d.box === b);
-                const readyCount =
-                  bDetail?.ready_count ??
-                  (leitnerStats?.ready_boxes || profile?.leitner_ready_boxes)?.[
-                    String(b)
-                  ] ??
-                  0;
-                const totalCount =
-                  bDetail?.count ??
-                  (leitnerStats?.boxes || profile?.leitner_box_stats)?.[
-                    String(b)
-                  ] ??
-                  0;
-                const queueItem = (
-                  leitnerStats?.queues ||
-                  profile?.leitner_queues ||
-                  []
-                ).find((q) => q.from_box === b && q.to_box === nextB);
-                const qCount = queueItem?.count || 0;
-
-                return (
-                  <div key={b} className="flex items-center gap-2 shrink-0">
-                    <div
-                      className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-center min-w-[80px]"
-                      title={`Box ${b}: ${readyCount} từ sẵn sàng ôn tập / Tổng ${totalCount} từ`}
-                    >
-                      <span className="block text-[10px] font-black uppercase text-indigo-600">
-                        Box {b}
-                      </span>
-                      <span className="text-xs font-black text-slate-800">
-                        {readyCount} sẵn sàng
-                      </span>
-                      {totalCount > readyCount && (
-                        <span className="block text-[9px] font-medium text-slate-400">
-                          (tổng {totalCount})
-                        </span>
-                      )}
-                    </div>
-
-                    {!isLast && (
-                      <div className="flex items-center gap-1">
-                        <div
-                          className={`px-2 py-1 rounded-lg border text-[10px] flex items-center gap-1 select-none shadow-2xs ${
-                            qCount > 0
-                              ? "bg-amber-50 border-amber-300 text-amber-800 font-black"
-                              : "bg-slate-100 border-slate-200 text-slate-400 font-bold"
-                          }`}
-                          title={`Hàng đợi chuyển giao Box ${b} ➔ Box ${nextB}: ${qCount} từ đang chờ đến hạn`}
-                        >
-                          <Clock className="w-3 h-3 text-amber-600" />
-                          <span>{qCount} chờ</span>
-                        </div>
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-            {[
-              {
-                box: 1,
-                days: 1,
-                label: "Hằng ngày",
-                desc: "Từ mới & hay quên",
-              },
-              { box: 2, days: 2, label: "Mỗi 2 ngày", desc: "Bắt đầu ghi nhớ" },
-              { box: 3, days: 5, label: "Mỗi 5 ngày", desc: "Khá thành thạo" },
-              { box: 4, days: 8, label: "Mỗi 8 ngày", desc: "Gần làm chủ" },
-              {
-                box: 5,
-                days: 14,
-                label: "Mỗi 14 ngày",
-                desc: "Làm chủ hoàn toàn",
-              },
-            ].map(({ box, days, label, desc }) => {
-              const bDetail = (
-                leitnerStats?.box_details ||
-                profile?.leitner_box_details ||
-                []
-              ).find((d) => d.box === box);
-              const readyCount =
-                bDetail?.ready_count ??
-                (leitnerStats?.ready_boxes || profile?.leitner_ready_boxes)?.[
-                  String(box)
-                ] ??
-                0;
-              const totalCount =
-                bDetail?.count ??
-                (leitnerStats?.boxes || profile?.leitner_box_stats)?.[
-                  String(box)
-                ] ??
-                0;
-              const inQueueCount =
-                bDetail?.in_queue_count ?? Math.max(0, totalCount - readyCount);
-              const nextQueueItem = (
-                leitnerStats?.queues ||
-                profile?.leitner_queues ||
-                []
-              ).find((q) => q.from_box === box && q.to_box === box + 1);
-              const nextQueueCount = nextQueueItem?.count || 0;
-              const canStudy = readyCount > 0;
-
-              const gradients = [
-                "from-rose-500 to-red-600",
-                "from-orange-500 to-amber-600",
-                "from-amber-500 to-yellow-600",
-                "from-emerald-500 to-teal-600",
-                "from-indigo-500 to-purple-600",
-              ];
-              const grad = gradients[box - 1];
-
-              return (
-                <div
-                  key={box}
-                  className={`bg-white rounded-3xl p-5 border shadow-sm transition-all flex flex-col justify-between group relative overflow-hidden ${
-                    canStudy
-                      ? "border-slate-200/80 hover:shadow-md"
-                      : "border-slate-200/50 bg-slate-50/40 opacity-90"
-                  }`}
-                >
-                  <div className="flex items-start justify-between mb-3">
-                    <div
-                      className={`w-11 h-11 rounded-2xl bg-gradient-to-br ${grad} text-white font-black text-lg flex items-center justify-center shadow-md shadow-slate-200`}
-                    >
-                      {box}
-                    </div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
-                      {label}
+          {!leitnerExpanded ? (
+            /* View thu nhỏ (Mặc định): Chỉ hiển thị thông tin cơ bản & dải chọn nhanh */
+            <div className="bg-white/95 rounded-2xl p-4 md:p-5 border border-indigo-100 shadow-xs flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-3 h-3 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-base font-black text-slate-800">
+                      {[1, 2, 3, 4, 5].reduce((sum, b) => sum + getBoxStats(b).readyCount, 0)} từ sẵn sàng ôn tập hôm nay
+                    </span>
+                    <span className="text-xs font-bold text-slate-400">
+                      (Tổng {[1, 2, 3, 4, 5].reduce((sum, b) => sum + getBoxStats(b).totalCount, 0)} từ trong kho Leitner)
                     </span>
                   </div>
+                  <p className="text-[11px] text-slate-400 font-medium m-0 mt-0.5">
+                    Nhấp vào Box có từ sẵn sàng bên phải để bắt đầu ôn tập nhanh, hoặc nhấn "Mở rộng 5 Box" để xem chi tiết.
+                  </p>
+                </div>
+              </div>
 
-                  <div>
-                    <h3 className="text-base font-black text-slate-800 m-0">
-                      Box {box}
-                    </h3>
-                    <p className="text-[11px] text-slate-400 font-medium m-0 mt-0.5">
-                      {desc}
-                    </p>
-                    <div className="mt-3">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className={`text-2xl font-black ${canStudy ? "text-slate-900" : "text-slate-400"}`}>
-                          {readyCount}
-                        </span>
-                        <span className="text-xs font-bold text-slate-400">
-                          sẵn sàng
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold mt-1">
-                        <span>Tổng: {totalCount} từ</span>
-                        {inQueueCount > 0 && (
-                          <span
-                            className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 flex items-center gap-1 select-none font-bold"
-                            title={`${inQueueCount} từ đang trong hàng đợi chờ ngày ôn tập tiếp theo`}
-                          >
-                            <Clock className="w-2.5 h-2.5 text-amber-600" />
-                            <span>+{inQueueCount} chờ</span>
+              {/* Dải 5 nút nhanh Box 1 -> 5 */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {[1, 2, 3, 4, 5].map((b) => {
+                  const { readyCount } = getBoxStats(b);
+                  const hasReady = readyCount > 0;
+                  return (
+                    <button
+                      key={b}
+                      onClick={() => handleStartBoxSession(b)}
+                      disabled={startingBox === b || !hasReady}
+                      title={
+                        hasReady
+                          ? `Bắt đầu ôn tập Box ${b} (${readyCount} từ sẵn sàng)`
+                          : `Box ${b} chưa có từ đến hạn ôn tập`
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                        hasReady
+                          ? "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer active:scale-95"
+                          : "bg-slate-100 text-slate-400 border border-slate-200/60 opacity-60 cursor-not-allowed"
+                      }`}
+                    >
+                      <span>Box {b}:</span>
+                      <span className={`font-black ${hasReady ? "text-amber-200" : ""}`}>
+                        {readyCount}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* View mở rộng: Toàn bộ sơ đồ hàng đợi chuyển giao và lưới 5 Box chi tiết */
+            <div className="flex flex-col gap-6">
+              {/* Sơ đồ Hàng Đợi Chuyển Giao Giữa Các Box */}
+              <div className="p-4 bg-white/90 border border-slate-200/80 rounded-2xl shadow-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 text-xs font-black text-slate-700">
+                  <span className="flex items-center gap-1.5 text-indigo-950 uppercase tracking-wider">
+                    <Clock className="w-4 h-4 text-indigo-600" />
+                    Hàng đợi chuyển giao giữa các Box:
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 overflow-x-auto pb-2">
+                  {[1, 2, 3, 4, 5].map((b) => {
+                    const isLast = b === 5;
+                    const nextB = b + 1;
+                    const { readyCount, totalCount } = getBoxStats(b);
+                    const queueItem = (
+                      leitnerStats?.queues ||
+                      profile?.leitner_queues ||
+                      []
+                    ).find((q) => q.from_box === b && q.to_box === nextB);
+                    const qCount = queueItem?.count || 0;
+
+                    return (
+                      <div key={b} className="flex items-center gap-2 shrink-0">
+                        <div
+                          className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-center min-w-[80px]"
+                          title={`Box ${b}: ${readyCount} từ sẵn sàng ôn tập / Tổng ${totalCount} từ`}
+                        >
+                          <span className="block text-[10px] font-black uppercase text-indigo-600">
+                            Box {b}
                           </span>
+                          <span className="text-xs font-black text-slate-800">
+                            {readyCount} sẵn sàng
+                          </span>
+                          {totalCount > readyCount && (
+                            <span className="block text-[9px] font-medium text-slate-400">
+                              (tổng {totalCount})
+                            </span>
+                          )}
+                        </div>
+
+                        {!isLast && (
+                          <div className="flex items-center gap-1">
+                            <div
+                              className={`px-2 py-1 rounded-lg border text-[10px] flex items-center gap-1 select-none shadow-2xs ${
+                                qCount > 0
+                                  ? "bg-amber-50 border-amber-300 text-amber-800 font-black"
+                                  : "bg-slate-100 border-slate-200 text-slate-400 font-bold"
+                              }`}
+                              title={`Hàng đợi chuyển giao Box ${b} ➔ Box ${nextB}: ${qCount} từ đang chờ đến hạn`}
+                            >
+                              <Clock className="w-3 h-3 text-amber-600" />
+                              <span>{qCount} chờ</span>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
+                          </div>
                         )}
                       </div>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={() => handleStartBoxSession(box)}
-                    disabled={startingBox === box || !canStudy}
-                    title={
-                      !canStudy
-                        ? `Box ${box} hiện chưa có từ vựng nào đến hạn ôn tập.`
-                        : `Bắt đầu ôn tập ${readyCount} từ trong Box ${box}`
-                    }
-                    className={`mt-4 w-full py-2.5 px-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
-                      canStudy
-                        ? "bg-slate-900 hover:bg-indigo-600 text-white shadow-sm active:scale-95 cursor-pointer"
-                        : "bg-slate-100 text-slate-400 border border-slate-200/60 opacity-60 cursor-not-allowed"
-                    }`}
-                  >
-                    {startingBox === box ? (
-                      <span>Đang tải...</span>
-                    ) : canStudy ? (
-                      <>
-                        <span>Ôn tập ({readyCount} từ)</span>
-                        <span className="text-[10px] opacity-75">→</span>
-                      </>
-                    ) : (
-                      <span>Chưa có từ đến hạn</span>
-                    )}
-                  </button>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
+              </div>
+
+              {/* Grid 5 Box chi tiết */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                {[
+                  {
+                    box: 1,
+                    days: 1,
+                    label: "Hằng ngày",
+                    desc: "Từ mới & hay quên",
+                  },
+                  { box: 2, days: 2, label: "Mỗi 2 ngày", desc: "Bắt đầu ghi nhớ" },
+                  { box: 3, days: 5, label: "Mỗi 5 ngày", desc: "Khá thành thạo" },
+                  { box: 4, days: 8, label: "Mỗi 8 ngày", desc: "Gần làm chủ" },
+                  {
+                    box: 5,
+                    days: 14,
+                    label: "Mỗi 14 ngày",
+                    desc: "Làm chủ hoàn toàn",
+                  },
+                ].map(({ box, days, label, desc }) => {
+                  const { readyCount, totalCount, inQueueCount } = getBoxStats(box);
+                  const canStudy = readyCount > 0;
+
+                  const gradients = [
+                    "from-rose-500 to-red-600",
+                    "from-orange-500 to-amber-600",
+                    "from-amber-500 to-yellow-600",
+                    "from-emerald-500 to-teal-600",
+                    "from-indigo-500 to-purple-600",
+                  ];
+                  const grad = gradients[box - 1];
+
+                  return (
+                    <div
+                      key={box}
+                      className={`bg-white rounded-3xl p-5 border shadow-sm transition-all flex flex-col justify-between group relative overflow-hidden ${
+                        canStudy
+                          ? "border-slate-200/80 hover:shadow-md"
+                          : "border-slate-200/50 bg-slate-50/40 opacity-90"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between mb-3">
+                        <div
+                          className={`w-11 h-11 rounded-2xl bg-gradient-to-br ${grad} text-white font-black text-lg flex items-center justify-center shadow-md shadow-slate-200`}
+                        >
+                          {box}
+                        </div>
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
+                          {label}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-base font-black text-slate-800 m-0">
+                          Box {box}
+                        </h3>
+                        <p className="text-[11px] text-slate-400 font-medium m-0 mt-0.5">
+                          {desc}
+                        </p>
+                        <div className="mt-3">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className={`text-2xl font-black ${canStudy ? "text-slate-900" : "text-slate-400"}`}>
+                              {readyCount}
+                            </span>
+                            <span className="text-xs font-bold text-slate-400">
+                              sẵn sàng
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold mt-1">
+                            <span>Tổng: {totalCount} từ</span>
+                            {inQueueCount > 0 && (
+                              <span
+                                className="text-amber-800 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 flex items-center gap-1 select-none font-bold"
+                                title={`${inQueueCount} từ đang trong hàng đợi chờ ngày ôn tập tiếp theo`}
+                              >
+                                <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                <span>+{inQueueCount} chờ</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        onClick={() => handleStartBoxSession(box)}
+                        disabled={startingBox === box || !canStudy}
+                        title={
+                          !canStudy
+                            ? `Box ${box} hiện chưa có từ vựng nào đến hạn ôn tập.`
+                            : `Bắt đầu ôn tập ${readyCount} từ trong Box ${box}`
+                        }
+                        className={`mt-4 w-full py-2.5 px-3 rounded-2xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                          canStudy
+                            ? "bg-slate-900 hover:bg-indigo-600 text-white shadow-sm active:scale-95 cursor-pointer"
+                            : "bg-slate-100 text-slate-400 border border-slate-200/60 opacity-60 cursor-not-allowed"
+                        }`}
+                      >
+                        {startingBox === box ? (
+                          <span>Đang tải...</span>
+                        ) : canStudy ? (
+                          <>
+                            <span>Ôn tập ({readyCount} từ)</span>
+                            <span className="text-[10px] opacity-75">→</span>
+                          </>
+                        ) : (
+                          <span>Chưa có từ đến hạn</span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Section: AI Phân tích trình độ & Cá nhân hóa */}
@@ -910,33 +1064,93 @@ export default function MyProfilePage() {
               </div>
             </div>
 
-            <button
-              onClick={handleTriggerAiAnalysis}
-              disabled={analyzingAi}
-              className="inline-flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 text-white px-5 py-2.5 rounded-2xl text-xs font-black shadow-lg shadow-indigo-900/50 transition-all cursor-pointer shrink-0 disabled:opacity-50"
-            >
-              <Sparkles className={`w-4 h-4 ${analyzingAi ? "animate-spin" : ""}`} />
-              <span>{analyzingAi ? "AI đang phân tích..." : aiAnalysis ? "Cập nhật phân tích AI" : "Phân tích ngay với AI"}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                onClick={handleTriggerAiAnalysis}
+                disabled={analyzingAi}
+                className="inline-flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 text-white px-4 py-2.5 rounded-2xl text-xs font-black shadow-lg shadow-indigo-900/50 transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className={`w-4 h-4 ${analyzingAi ? "animate-spin" : ""}`} />
+                <span>{analyzingAi ? "AI đang phân tích..." : aiAnalysis ? "Cập nhật phân tích AI" : "Phân tích ngay với AI"}</span>
+              </button>
+
+              {/* Nút dropdown thu nhỏ / mở rộng AI */}
+              <button
+                type="button"
+                onClick={() => setAiExpanded(!aiExpanded)}
+                className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-black transition-all cursor-pointer"
+              >
+                <span>{aiExpanded ? "Thu nhỏ phân tích" : "Xem chi tiết phân tích"}</span>
+                {aiExpanded ? (
+                  <ChevronUp className="w-4 h-4 text-indigo-200" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-indigo-200" />
+                )}
+              </button>
+            </div>
           </div>
 
           {/* Content */}
           {loadingAnalysis ? (
-            <div className="py-12 flex flex-col items-center justify-center gap-3">
-              <div className="w-8 h-8 border-3 border-indigo-400/30 border-t-indigo-400 rounded-full animate-spin" />
+            <div className="py-8 flex flex-col items-center justify-center gap-3">
+              <div className="w-7 h-7 border-3 border-indigo-400/30 border-t-indigo-400 rounded-full animate-spin" />
               <span className="text-xs text-slate-400 font-bold">Đang tải phân tích AI...</span>
             </div>
           ) : !aiAnalysis ? (
-            <div className="mt-6 p-8 rounded-3xl bg-white/5 border border-white/10 text-center flex flex-col items-center justify-center gap-3">
-              <div className="w-14 h-14 rounded-2xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center">
-                <Compass className="w-7 h-7" />
+            <div className="mt-6 p-6 rounded-3xl bg-white/5 border border-white/10 text-center flex flex-col items-center justify-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center">
+                <Compass className="w-6 h-6" />
               </div>
-              <h3 className="text-lg font-black text-white m-0">Chưa có dữ liệu phân tích trình độ</h3>
+              <h3 className="text-base font-black text-white m-0">Chưa có dữ liệu phân tích trình độ</h3>
               <p className="text-xs text-slate-300 max-w-md m-0">
                 Nhấn nút "Phân tích ngay với AI" bên trên để hệ thống trích xuất kho từ vựng và lịch sử làm bài đúng/sai của bạn, từ đó dự đoán chuẩn CEFR và lộ trình học tập riêng biệt!
               </p>
             </div>
+          ) : !aiExpanded ? (
+            /* View thu nhỏ (Mặc định): Chỉ hiển thị thông tin cơ bản & tóm tắt ngắn */
+            <div className="mt-6 p-5 rounded-3xl bg-white/10 border border-white/15 backdrop-blur-md flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                {/* Badge Cấp độ CEFR */}
+                <div className="flex items-center gap-3 bg-white/10 px-4 py-2 rounded-2xl border border-white/15 shrink-0">
+                  <Award className="w-6 h-6 text-amber-400 shrink-0" />
+                  <div>
+                    <span className="text-[10px] uppercase font-black text-indigo-300 tracking-wider block">
+                      Trình độ dự đoán
+                    </span>
+                    <span className="text-lg font-black text-white block">
+                      {aiAnalysis.cefr_level || "B1 - Intermediate"}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Các chỉ số tóm tắt */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-300">
+                  <span>
+                    Vốn từ ước tính: <strong className="text-white font-black">{aiAnalysis.estimated_vocab_size?.toLocaleString() || "2,000"} từ</strong>
+                  </span>
+                  <span className="text-slate-500">•</span>
+                  <span>
+                    Độ chính xác: <strong className="text-emerald-400 font-black">{aiAnalysis.accuracy_rate || 75}%</strong>
+                  </span>
+                  <span className="text-slate-500">•</span>
+                  <span>
+                    Trí nhớ SRS: <strong className="text-amber-400 font-black">{aiAnalysis.retention_score || 70}/100</strong>
+                  </span>
+                </div>
+              </div>
+
+              {/* Nút hành động mở rộng */}
+              <button
+                type="button"
+                onClick={() => setAiExpanded(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-500/30 hover:bg-indigo-500/40 border border-indigo-400/30 text-indigo-200 text-xs font-bold transition-all cursor-pointer shrink-0"
+              >
+                <span>Xem biểu đồ & Lộ trình</span>
+                <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
           ) : (
+            /* View mở rộng: Toàn bộ chi tiết phân tích CEFR, biểu đồ, điểm mạnh, điểm yếu, lộ trình */
             <div className="mt-8 flex flex-col gap-6 relative z-10">
               {/* Hero Banner: CEFR & Summary */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -1100,6 +1314,18 @@ export default function MyProfilePage() {
                   ))}
                 </div>
               </div>
+
+              {/* Nút thu nhỏ ở cuối view mở rộng */}
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAiExpanded(false)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-black transition-all cursor-pointer"
+                >
+                  <ChevronUp className="w-4 h-4 text-indigo-200" />
+                  <span>Thu nhỏ phân tích</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1128,6 +1354,17 @@ export default function MyProfilePage() {
               >
                 <Sparkles className={`w-4 h-4 ${aiVerifying ? "animate-spin" : ""}`} />
                 <span>{aiVerifying ? "AI đang xác thực..." : "AI Xác thực từ"}</span>
+              </button>
+
+              {/* Add IPA Button */}
+              <button
+                onClick={handleBatchAddIpa}
+                disabled={addingIpa}
+                className="inline-flex items-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/90 px-4 py-2.5 rounded-2xl text-xs font-black shadow-sm transition-all cursor-pointer disabled:opacity-50"
+                title="Tự động tạo và bổ sung phiên âm IPA chuẩn cho các từ vựng trong kho"
+              >
+                <Volume2 className={`w-4 h-4 text-amber-600 ${addingIpa ? "animate-spin" : ""}`} />
+                <span>{addingIpa ? "Đang thêm IPA..." : "Thêm IPA cho từ"}</span>
               </button>
 
               {/* Delete by Option Button */}
@@ -1252,7 +1489,11 @@ export default function MyProfilePage() {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-2xl font-black text-slate-900 m-0 tracking-tight">
+                          <h3
+                            className="text-2xl font-black text-slate-900 m-0 tracking-tight cursor-pointer hover:text-indigo-600 transition-colors"
+                            onClick={() => handleOpenWordDetail(item.word)}
+                            title="Nhấn để xem chi tiết từ"
+                          >
                             {item.word}
                           </h3>
                           {item.ipa && (
@@ -1286,6 +1527,23 @@ export default function MyProfilePage() {
                       </div>
 
                       <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100 transition-opacity">
+                        {/* View Detail */}
+                        <button
+                          onClick={() => handleOpenWordDetail(item.word)}
+                          className="p-1.5 rounded-xl hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer"
+                          title="Xem chi tiết từ"
+                        >
+                          <BookOpen className="w-4 h-4" />
+                        </button>
+                        {/* Enrich / Update */}
+                        <button
+                          onClick={() => handleEnrichWord(item.word)}
+                          disabled={enrichingWord === item.word}
+                          className="p-1.5 rounded-xl hover:bg-amber-50 text-slate-400 hover:text-amber-600 transition-colors cursor-pointer disabled:opacity-50"
+                          title="Cập nhật nghĩa, IPA, từ đồng/trái nghĩa từ WordNet"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${enrichingWord === item.word ? "animate-spin" : ""}`} />
+                        </button>
                         <button
                           onClick={() => openEditWordModal(item)}
                           className="p-1.5 rounded-xl hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors cursor-pointer"
@@ -1577,6 +1835,186 @@ export default function MyProfilePage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* WORD DETAIL MODAL */}
+      {wordDetailOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-[2rem] max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-100 relative animate-in fade-in zoom-in-95 duration-200">
+            {/* Close button */}
+            <button
+              onClick={() => setWordDetailOpen(false)}
+              className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer z-10"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            {loadingWordDetail ? (
+              <div className="flex flex-col items-center justify-center py-20 gap-4">
+                <div className="w-10 h-10 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+                <p className="text-sm font-bold text-slate-400">Đang tải thông tin từ...</p>
+              </div>
+            ) : wordDetailData ? (
+              <>
+                {/* Modal Header */}
+                <div className="p-7 pb-5 border-b border-slate-100">
+                  <div className="flex items-start justify-between gap-4 pr-8">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h2 className="text-3xl font-black text-slate-900 m-0 tracking-tight">
+                          {wordDetailData.word}
+                        </h2>
+                        {wordDetailData.ipa && (
+                          <span className="px-2.5 py-0.5 bg-amber-50 text-amber-700 rounded-lg text-sm font-bold font-mono border border-amber-200">
+                            {wordDetailData.ipa}
+                          </span>
+                        )}
+                        {/* Validation badge */}
+                        {wordDetailData.validation_status === "verified" || wordDetailData.is_validated ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200/80 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                            <CheckCircle2 className="w-3 h-3" />Đúng (Hợp lệ)
+                          </span>
+                        ) : wordDetailData.validation_status === "no_meaning" || wordDetailData.has_meaning === false ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-rose-50 text-rose-700 border border-rose-200/80 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                            <AlertCircle className="w-3 h-3" />Sai (Không hợp lệ)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-700 border border-amber-200/80 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                            <Clock className="w-3 h-3" />Chưa xác thực
+                          </span>
+                        )}
+                      </div>
+                      {/* Stats row */}
+                      <div className="flex items-center gap-3 mt-2 text-xs font-bold text-slate-500">
+                        <span className="bg-amber-50 text-amber-700 border border-amber-200/60 px-2 py-0.5 rounded-lg">Gặp: {wordDetailData.encountered_count || 0}</span>
+                        <span className="bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2 py-0.5 rounded-lg">Dịch: {wordDetailData.translated_count || 0}</span>
+                        {wordDetailData.last_seen && (
+                          <span className="text-slate-400">Lần cuối: {new Date(wordDetailData.last_seen).toLocaleDateString("vi-VN")}</span>
+                        )}
+                      </div>
+                    </div>
+                    {/* Enrich button in header */}
+                    <button
+                      onClick={() => handleEnrichWord(wordDetailData.word)}
+                      disabled={enrichingWord === wordDetailData.word}
+                      className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-700 font-black text-xs border border-amber-200 transition-all cursor-pointer disabled:opacity-50"
+                      title="Cập nhật nghĩa, IPA, từ đồng/trái nghĩa từ WordNet"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${enrichingWord === wordDetailData.word ? "animate-spin" : ""}`} />
+                      Cập nhật từ
+                    </button>
+                  </div>
+                </div>
+
+                {/* Modal Body – scrollable */}
+                <div className="overflow-y-auto flex-1 p-7 pt-5 flex flex-col gap-5">
+                  {/* Personal translation */}
+                  {(wordDetailData.personal_translation || wordDetailData.personal_context) && (
+                    <div className="bg-indigo-50/60 rounded-2xl p-4 border border-indigo-100">
+                      <div className="flex items-center gap-1.5 text-[0.65rem] font-black uppercase tracking-wider text-indigo-600 mb-1.5">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>Bản dịch cá nhân</span>
+                        <button
+                          onClick={() => {
+                            setWordDetailOpen(false);
+                            openEditWordModal(words.find(w => w.word === wordDetailData.word) || { word: wordDetailData.word, personal_translation: wordDetailData.personal_translation, personal_context: wordDetailData.personal_context });
+                          }}
+                          className="ml-auto p-1 rounded-lg hover:bg-indigo-100 text-indigo-400 hover:text-indigo-600 transition-colors cursor-pointer"
+                          title="Sửa bản dịch cá nhân"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {wordDetailData.personal_translation && (
+                        <p className="text-sm font-bold text-slate-800 m-0">{wordDetailData.personal_translation}</p>
+                      )}
+                      {wordDetailData.personal_context && (
+                        <div className="mt-2 flex items-start gap-1.5 text-xs text-slate-600 font-medium italic">
+                          <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <span>"{wordDetailData.personal_context}"</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Senses from WordNet */}
+                  {wordDetailData.senses && wordDetailData.senses.length > 0 ? (
+                    <div>
+                      <div className="flex items-center gap-2 mb-3">
+                        <BookOpen className="w-4 h-4 text-indigo-500" />
+                        <span className="text-xs font-black uppercase tracking-wider text-slate-500">
+                          Các nghĩa ({wordDetailData.senses_count || wordDetailData.senses.length})
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-4">
+                        {wordDetailData.senses.map((sense, idx) => (
+                          <div key={sense.id || idx} className="bg-slate-50 rounded-2xl p-4 border border-slate-100">
+                            {/* POS + VI meaning */}
+                            <div className="flex items-center gap-2 flex-wrap mb-1">
+                              {sense.part_of_speech && (
+                                <span className="px-2 py-0.5 bg-indigo-100 text-indigo-700 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                                  {sense.part_of_speech}
+                                </span>
+                              )}
+                              {sense.meaning_vi && (
+                                <span className="text-base font-black text-slate-800">{sense.meaning_vi}</span>
+                              )}
+                            </div>
+
+                            {/* EN definition */}
+                            {sense.definition_en && (
+                              <p className="text-xs text-slate-600 font-medium m-0 mt-1 leading-relaxed">
+                                {sense.definition_en}
+                              </p>
+                            )}
+
+                            {/* Example */}
+                            {sense.example_en && (
+                              <div className="mt-2 flex items-start gap-1.5 text-xs text-slate-500 italic">
+                                <span className="text-indigo-400 font-black shrink-0">e.g.</span>
+                                <span>{sense.example_en}</span>
+                              </div>
+                            )}
+
+                            {/* Synonyms */}
+                            {sense.synonyms && sense.synonyms.length > 0 && (
+                              <div className="mt-2.5 flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-600">Đồng nghĩa:</span>
+                                {sense.synonyms.slice(0, 6).map((s, i) => (
+                                  <span key={i} className="px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200/60">
+                                    {s}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Antonyms */}
+                            {sense.antonyms && sense.antonyms.length > 0 && (
+                              <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-black uppercase tracking-wider text-rose-600">Trái nghĩa:</span>
+                                {sense.antonyms.slice(0, 6).map((a, i) => (
+                                  <span key={i} className="px-2 py-0.5 bg-rose-50 text-rose-700 rounded-lg text-xs font-bold border border-rose-200/60">
+                                    {a}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center py-8 text-slate-400">
+                      <BookOpen className="w-10 h-10 mx-auto mb-3 opacity-30" />
+                      <p className="text-sm font-bold">Chưa có dữ liệu nghĩa từ WordNet</p>
+                      <p className="text-xs mt-1">Nhấn "Cập nhật từ" để lấy thông tin từ WordNet</p>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
           </div>
         </div>
       )}

@@ -3,6 +3,7 @@ import spacy
 from loguru import logger
 from src.translate.models.stats_model import WordStatsResponse, WordStatItem
 from src.translate.repositories.stats_repository import StatsRepository
+from src.translate.services.word_filter import is_valid_english_word
 
 
 class StatsService:
@@ -40,19 +41,23 @@ class StatsService:
                         parts_lemmas.append(doc[j+2].lemma_.lower())
                         j += 2
                     compound_lemma = "-".join(parts_lemmas)
-                    words_to_count.append(compound_lemma)
+                    if is_valid_english_word(compound_lemma):
+                        words_to_count.append(compound_lemma)
                     i = j + 1
                     continue
 
                 if token.is_alpha and not token.is_stop:
-                    words_to_count.append(token.lemma_.lower())
+                    cand = token.lemma_.lower()
+                    # Lọc bỏ từ sai chính tả, typo, tiếng Việt hoặc không có nghĩa
+                    if is_valid_english_word(cand):
+                        words_to_count.append(cand)
                 i += 1
         else:
             # Fallback simple split
             raw_words = text.split()
             for w in raw_words:
                 clean = "".join(c for c in w if c.isalnum()).lower()
-                if clean and len(clean) > 1:
+                if clean and len(clean) > 1 and is_valid_english_word(clean):
                     words_to_count.append(clean)
 
         updated_items: List[WordStatItem] = []

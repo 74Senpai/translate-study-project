@@ -105,7 +105,8 @@ ENGLISH_VOWELS = set("aeiouy")
 class AIVocabAssistant:
     def __init__(self):
         settings = get_settings()
-        self.api_key = settings.gemini_api_key
+        self.api_key = settings.get_gemini_key("analysis")
+        self.backup_api_key = settings.gemini_api_key_backup
         self.primary_model = settings.gemini_model or "gemini-2.5-flash"
         self.fallback_models = [
             self.primary_model,
@@ -127,9 +128,15 @@ class AIVocabAssistant:
     def _call_gemini_structured(self, prompt: str, response_schema) -> Optional[Any]:
         """
         Gọi Gemini với Structured Output (response_schema = Pydantic model).
-        Tự động fallback qua các model khi gặp lỗi 503/429/overload.
+        Tự động fallback qua các model và API key dự phòng khi gặp lỗi 503/429/overload.
         Trả về dict (đã parse từ JSON), hoặc None nếu tất cả model đều lỗi.
         """
+        if not self.client and self.backup_api_key:
+            try:
+                self.client = genai.Client(api_key=self.backup_api_key)
+            except Exception:
+                pass
+
         if not self.client:
             logger.warning("AIVocabAssistant: Client Gemini chưa được khởi tạo.")
             return None
@@ -140,24 +147,43 @@ class AIVocabAssistant:
             if m and m not in models:
                 models.append(m)
 
-        last_error = None
-        for m in models:
+        def _try_models(client_inst):
+            last_err = None
+            for m in models:
+                try:
+                    config = genai_types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=response_schema
+                    )
+                    resp = client_inst.models.generate_content(
+                        model=m,
+                        contents=prompt,
+                        config=config
+                    )
+                    if resp and resp.text:
+                        return json.loads(resp.text.strip()), None
+                except Exception as e:
+                    last_err = e
+                    logger.warning(f"AIVocabAssistant: Gemini model '{m}' thất bại: {e}")
+                    continue
+            return None, last_err
+
+        res, last_error = _try_models(self.client)
+        if res is not None:
+            return res
+
+        # Thử fallback sang backup API key nếu có
+        if self.backup_api_key and self.backup_api_key != self.api_key:
             try:
-                config = genai_types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=response_schema
-                )
-                resp = self.client.models.generate_content(
-                    model=m,
-                    contents=prompt,
-                    config=config
-                )
-                if resp and resp.text:
-                    return json.loads(resp.text.strip())
-            except Exception as e:
-                last_error = e
-                logger.warning(f"AIVocabAssistant: Gemini model '{m}' thất bại: {e}")
-                continue
+                logger.info("AIVocabAssistant: Thử fallback sang GEMINI_API_KEY_BACKUP...")
+                backup_client = genai.Client(api_key=self.backup_api_key)
+                b_res, b_err = _try_models(backup_client)
+                if b_res is not None:
+                    self.client = backup_client
+                    return b_res
+                last_error = b_err
+            except Exception as be:
+                logger.warning(f"AIVocabAssistant: Backup API key thất bại: {be}")
 
         logger.error(f"AIVocabAssistant: Tất cả Gemini model đều lỗi. Lỗi cuối: {last_error}")
         return None
@@ -515,6 +541,15 @@ class AIVocabAssistant:
         - Giới hạn mỗi lần gửi lên AI khoảng ~10.000 ký tự
         - Cập nhật words và senses an toàn (tránh lỗi 406 khi word có nhiều senses)
         """
+        if not get_settings().ai_verify_enable:
+            logger.info("AI Verify bị tắt trong cấu hình (AI_VERIFY_ENABLE=false).")
+            return {
+                "total_checked": 0,
+                "verified_count": 0,
+                "meaningless_count": 0,
+                "message": "Tính năng AI xác thực từ vựng đang tạm tắt trong cấu hình hệ thống (AI_VERIFY_ENABLE=false)."
+            }
+
         now_iso = datetime.now(timezone.utc).isoformat()
 
         # 1. Thu thập danh sách từ và trạng thái trong bảng words
@@ -1103,7 +1138,11 @@ class AIVocabAssistant:
             f"Generate a thorough analysis. All Vietnamese text should be natural and encouraging."
         )
 
-        ai_result = self._call_gemini_structured(prompt, AIProfileAnalysis)
+        ai_result = None
+        if get_settings().ai_analysis_enable:
+            ai_result = self._call_gemini_structured(prompt, AIProfileAnalysis)
+        else:
+            logger.info("AI Analysis bị tắt trong cấu hình (AI_ANALYSIS_ENABLE=false). Dùng phân tích thống kê heuristic.")
         analysis_data: Dict[str, Any] = {}
 
         if ai_result:

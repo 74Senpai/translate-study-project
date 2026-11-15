@@ -583,7 +583,179 @@ async def delete_personal_word(
     }
 
 
+@router.get("/words/{word_text}/details")
+async def get_word_full_details(
+    word_text: str,
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Lấy thông tin chi tiết đầy đủ của một từ trong kho cá nhân:
+    - Phiên âm IPA
+    - Thống kê (lần gặp, lần dịch, lần thấy gần nhất)
+    - Ghi chú và ngữ cảnh cá nhân
+    - Danh sách toàn bộ các nghĩa (senses), định nghĩa tiếng Anh, ví dụ, từ đồng nghĩa, từ trái nghĩa
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+    from src.translate.services.word_enrich_service import WordEnrichService
+    enricher = WordEnrichService(client=client)
+    return await enricher.get_word_details(word_text, user_id=user_id)
+
+
+@router.post("/words/{word_text}/enrich")
+async def enrich_word_info(
+    word_text: str,
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Cập nhật dữ liệu từ vựng bằng các phương thức có sẵn trong hệ thống:
+    - Cập nhật IPA chuẩn (IpaService)
+    - Cập nhật các nghĩa (senses), ví dụ, từ đồng nghĩa, từ trái nghĩa (WordNet)
+    - Dịch nghĩa tiếng Việt (TranslateEngineManager)
+    - Lưu và đồng bộ vào bảng words và senses
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+    from src.translate.services.word_enrich_service import WordEnrichService
+    enricher = WordEnrichService(client=client)
+    return await enricher.enrich_word(word_text, user_id=user_id)
+
+
 # ── AI VERIFY & BULK CLEANUP ENDPOINTS ────────────────────────────────────────
+
+@router.post("/words/add-ipa")
+async def batch_add_ipa_to_words(
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Tự động quét toàn bộ kho từ vựng của user và tạo/cập nhật phiên âm IPA
+    cho các từ chưa có IPA từ IpaService.
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    ipa_service = get_ipa_service()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # 1. Lấy tất cả từ trong kho của user từ user_word_statistics và user_words
+    user_words: List[str] = []
+    try:
+        stats_res = client.table("user_word_statistics").select("word").eq("user_id", user_id).execute()
+        for r in (stats_res.data or []):
+            w_text = (r.get("word") or "").strip().lower()
+            if w_text:
+                user_words.append(w_text)
+    except Exception as e:
+        logger.debug(f"Fetch user_word_statistics for IPA notice: {e}")
+
+    try:
+        uw_res = client.table("user_words").select("words(word_text)").eq("user_id", user_id).execute()
+        for r in (uw_res.data or []):
+            w_obj = r.get("words") or {}
+            w_text = (w_obj.get("word_text") or "").strip().lower()
+            if w_text:
+                user_words.append(w_text)
+    except Exception as e:
+        logger.debug(f"Fetch user_words for IPA notice: {e}")
+
+    # Loại bỏ trùng lặp
+    unique_words = list(dict.fromkeys(user_words))
+    if not unique_words:
+        return {
+            "success": True,
+            "total_words": 0,
+            "updated_count": 0,
+            "message": "Kho từ của bạn hiện chưa có từ vựng nào."
+        }
+
+    # 2. Lấy thông tin các từ trong bảng words
+    words_map: Dict[str, str] = {}
+    chunk_size = 100
+    for i in range(0, len(unique_words), chunk_size):
+        c_words = unique_words[i:i + chunk_size]
+        w_res = client.table("words").select("id, word_text").in_("word_text", c_words).execute()
+        if w_res and w_res.data:
+            for w in w_res.data:
+                if w.get("word_text"):
+                    words_map[w["word_text"].lower()] = w["id"]
+
+    # 3. Với các từ chưa có trong bảng words, chèn bản ghi mới
+    for w_text in unique_words:
+        if w_text not in words_map:
+            try:
+                new_w = client.table("words").insert({
+                    "word_text": w_text,
+                    "is_validated": False,
+                    "created_at": now_iso,
+                    "updated_at": now_iso
+                }).execute()
+                if new_w and new_w.data:
+                    words_map[w_text] = new_w.data[0]["id"]
+            except Exception as e:
+                logger.debug(f"Insert missing word notice: {e}")
+
+    # 4. Lấy tất cả senses của các từ này
+    word_ids = list(words_map.values())
+    senses_by_word_id: Dict[str, List[Dict[str, Any]]] = {}
+    if word_ids:
+        for i in range(0, len(word_ids), chunk_size):
+            c_ids = word_ids[i:i + chunk_size]
+            s_res = client.table("senses").select("id, word_id, ipa").in_("word_id", c_ids).execute()
+            if s_res and s_res.data:
+                for s in s_res.data:
+                    wid = s.get("word_id")
+                    if wid not in senses_by_word_id:
+                        senses_by_word_id[wid] = []
+                    senses_by_word_id[wid].append(s)
+
+    # 5. Duyệt từng từ và cập nhật/thêm IPA
+    updated_count = 0
+    for w_text in unique_words:
+        wid = words_map.get(w_text)
+        if not wid:
+            continue
+
+        existing_senses = senses_by_word_id.get(wid, [])
+        # Kiểm tra xem từ đã có IPA hay chưa
+        has_valid_ipa = any(bool(s.get("ipa") and str(s.get("ipa")).strip()) for s in existing_senses)
+
+        if not has_valid_ipa:
+            ipa_val = ipa_service.get_ipa(w_text)
+            if not ipa_val:
+                continue
+
+            if existing_senses:
+                for s in existing_senses:
+                    client.table("senses").update({
+                        "ipa": ipa_val,
+                        "updated_at": now_iso
+                    }).eq("id", s["id"]).execute()
+            else:
+                sense_id = f"ipa_{wid[:8]}_{uuid.uuid4().hex[:6]}"
+                client.table("senses").insert({
+                    "id": sense_id,
+                    "word_id": wid,
+                    "ipa": ipa_val,
+                    "meaning_vi": "",
+                    "is_trusted": True,
+                    "created_at": now_iso,
+                    "updated_at": now_iso
+                }).execute()
+            updated_count += 1
+
+    return {
+        "success": True,
+        "total_words": len(unique_words),
+        "updated_count": updated_count,
+        "message": f"Đã bổ sung phiên âm IPA cho {updated_count}/{len(unique_words)} từ vựng thành công!" if updated_count > 0 else f"Tất cả {len(unique_words)} từ vựng đều đã có phiên âm IPA đầy đủ."
+    }
+
 
 @router.post("/words/ai-verify")
 async def ai_verify_user_words(
