@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { useAuth } from "@/hooks/useAuth";
@@ -160,6 +160,62 @@ export default function MyProfilePage() {
       bDetail?.in_queue_count ?? Math.max(0, totalCount - readyCount);
     return { readyCount, totalCount, inQueueCount, bDetail };
   };
+
+  // Cấu hình danh sách các Box Leitner hiển thị động theo cấu hình hệ thống từ backend/database
+  const activeBoxList = useMemo(() => {
+    const rawDetails =
+      leitnerStats?.box_details?.length
+        ? leitnerStats.box_details
+        : profile?.leitner_box_details?.length
+        ? profile.leitner_box_details
+        : null;
+
+    if (rawDetails && rawDetails.length > 0) {
+      return rawDetails.map((item, idx, arr) => {
+        const b = item.box || idx + 1;
+        const days = item.day_repetition || 1;
+        const isFirst = idx === 0;
+        const isLast = idx === arr.length - 1;
+
+        let label = days === 1 ? "Hằng ngày" : `Mỗi ${days} ngày`;
+        let desc = "Bắt đầu ghi nhớ";
+        let badgeBg = "bg-indigo-500 text-white";
+
+        if (isFirst) {
+          desc = "Từ mới & hay quên";
+          badgeBg = "bg-indigo-100 text-indigo-700";
+        } else if (isLast) {
+          desc = "Làm chủ hoàn toàn";
+          badgeBg = "bg-emerald-600 text-white";
+        } else if (idx === 1) {
+          desc = "Bắt đầu ghi nhớ";
+          badgeBg = "bg-indigo-200/80 text-indigo-800";
+        } else if (idx === 2) {
+          desc = "Khá thành thạo";
+          badgeBg = "bg-indigo-400 text-white";
+        } else {
+          desc = "Gần làm chủ";
+          badgeBg = "bg-indigo-600 text-white";
+        }
+
+        return {
+          box: b,
+          day_repetition: days,
+          label,
+          desc,
+          badgeBg,
+        };
+      });
+    }
+
+    return [
+      { box: 1, day_repetition: 1, label: "Hằng ngày", desc: "Từ mới & hay quên", badgeBg: "bg-indigo-100 text-indigo-700" },
+      { box: 2, day_repetition: 2, label: "Mỗi 2 ngày", desc: "Bắt đầu ghi nhớ", badgeBg: "bg-indigo-200/80 text-indigo-800" },
+      { box: 3, day_repetition: 5, label: "Mỗi 5 ngày", desc: "Khá thành thạo", badgeBg: "bg-indigo-400 text-white" },
+      { box: 4, day_repetition: 8, label: "Mỗi 8 ngày", desc: "Gần làm chủ", badgeBg: "bg-indigo-600 text-white" },
+      { box: 5, day_repetition: 14, label: "Mỗi 14 ngày", desc: "Làm chủ hoàn toàn", badgeBg: "bg-emerald-600 text-white" },
+    ];
+  }, [leitnerStats?.box_details, profile?.leitner_box_details]);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -404,9 +460,31 @@ export default function MyProfilePage() {
       const { data } = await axiosInstance.get(
         "/flashcards/user-leitner-stats",
       );
-      setLeitnerStats(data);
+      if (data && data.box_details && data.box_details.length > 0) {
+        setLeitnerStats(data);
+        return;
+      }
     } catch (err) {
       console.debug("Leitner stats notice:", err);
+    }
+
+    // Fallback: Đồng bộ cấu hình các box thực tế của hệ thống từ database
+    try {
+      const { data: cfg } = await axiosInstance.get("/flashcards/repetition-config");
+      if (cfg && Array.isArray(cfg.boxes)) {
+        const fallbackDetails = cfg.boxes.map((days, idx) => ({
+          box: idx + 1,
+          day_repetition: days,
+          count: 0,
+          ready_count: 0,
+        }));
+        setLeitnerStats((prev) => ({
+          ...prev,
+          box_details: fallbackDetails,
+        }));
+      }
+    } catch {
+      // ignore
     }
   };
 
@@ -1006,7 +1084,7 @@ export default function MyProfilePage() {
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                {[1, 2, 3, 4, 5].map((b) => {
+                {activeBoxList.map(({ box: b }) => {
                   const { readyCount } = getBoxStats(b);
                   const hasReady = readyCount > 0;
                   return (
@@ -1049,9 +1127,9 @@ export default function MyProfilePage() {
                 </div>
 
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  {[1, 2, 3, 4, 5].map((b) => {
-                    const isLast = b === 5;
-                    const nextB = b + 1;
+                  {activeBoxList.map(({ box: b }, idx) => {
+                    const isLast = idx === activeBoxList.length - 1;
+                    const nextB = activeBoxList[idx + 1]?.box;
                     const { readyCount, totalCount } = getBoxStats(b);
                     const queueItem = (
                       leitnerStats?.queues ||
@@ -1101,40 +1179,9 @@ export default function MyProfilePage() {
                 </div>
               </div>
 
-              {/* Grid 5 Box chi tiết - Bảng màu Indigo/Slate thống nhất */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                {[
-                  {
-                    box: 1,
-                    label: "Hằng ngày",
-                    desc: "Từ mới & hay quên",
-                    badgeBg: "bg-indigo-100 text-indigo-700",
-                  },
-                  {
-                    box: 2,
-                    label: "Mỗi 2 ngày",
-                    desc: "Bắt đầu ghi nhớ",
-                    badgeBg: "bg-indigo-200/80 text-indigo-800",
-                  },
-                  {
-                    box: 3,
-                    label: "Mỗi 5 ngày",
-                    desc: "Khá thành thạo",
-                    badgeBg: "bg-indigo-500 text-white",
-                  },
-                  {
-                    box: 4,
-                    label: "Mỗi 8 ngày",
-                    desc: "Gần làm chủ",
-                    badgeBg: "bg-indigo-600 text-white",
-                  },
-                  {
-                    box: 5,
-                    label: "Mỗi 14 ngày",
-                    desc: "Làm chủ hoàn toàn",
-                    badgeBg: "bg-emerald-600 text-white",
-                  },
-                ].map(({ box, label, desc, badgeBg }) => {
+              {/* Grid Box chi tiết - Hiển thị động theo toàn bộ các box của hệ thống */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                {activeBoxList.map(({ box, label, desc, badgeBg }) => {
                   const { readyCount, totalCount, inQueueCount } =
                     getBoxStats(box);
                   const canStudy = readyCount > 0;

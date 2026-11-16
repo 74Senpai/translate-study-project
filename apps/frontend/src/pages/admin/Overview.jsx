@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { cmsService } from "@/services/cms";
-import { MessageSquare, BookOpen, Activity, Languages, Users, Layers } from "lucide-react";
+import axiosInstance from "@/services/axiosInstance";
+import { Activity, Languages, Users, Layers, Boxes } from "lucide-react";
 
 const StatCard = ({ title, value, icon: Icon, color, bg }) => (
   <div className="bg-white p-8 rounded-3xl border border-slate-100 shadow-sm transition-all hover:shadow-md">
@@ -21,22 +21,49 @@ const StatCard = ({ title, value, icon: Icon, color, bg }) => (
 );
 
 export default function Overview() {
-  const [stats, setStats] = useState({ feedbackCount: 0, libraryCount: 0, dictionaryCount: 0, userCount: 0, flashcardCount: 0 });
+  const [stats, setStats] = useState({
+    userCount: 0,
+    flashcardCount: 0,
+    dictionaryCount: 0,
+    totalSRSWords: 0,
+    totalBoxes: 5,
+  });
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchStats = async () => {
       try {
-        const data = await cmsService.getStats();
+        setLoading(true);
+        const [usersRes, flashcardsRes, repRes] = await Promise.allSettled([
+          axiosInstance.get("/admin/users"),
+          axiosInstance.get("/flashcards"),
+          axiosInstance.get("/admin/repetition-config"),
+        ]);
+
+        const userCount = usersRes.status === "fulfilled" && Array.isArray(usersRes.value?.data)
+          ? usersRes.value.data.length
+          : 0;
+
+        const flashcardCount = flashcardsRes.status === "fulfilled" && Array.isArray(flashcardsRes.value?.data)
+          ? flashcardsRes.value.data.length
+          : 0;
+
+        let totalSRSWords = 0;
+        let totalBoxes = 5;
+        if (repRes.status === "fulfilled" && repRes.value?.data) {
+          totalBoxes = repRes.value.data.total_boxes || repRes.value.data.boxes?.length || 5;
+          totalSRSWords = repRes.value.data.system_stats?.total_system_words || 0;
+        }
+
         setStats({
-          feedbackCount: data.feedback_count || 0,
-          libraryCount: data.library_count || 0,
-          dictionaryCount: data.dictionary_count || 0,
-          userCount: data.user_count || 0,
-          flashcardCount: data.flashcard_count || 0,
+          userCount,
+          flashcardCount,
+          dictionaryCount: totalSRSWords > 0 ? totalSRSWords : 0,
+          totalSRSWords,
+          totalBoxes,
         });
       } catch (error) {
-        console.error("Failed to fetch stats", error);
+        console.error("Failed to fetch admin stats", error);
       } finally {
         setLoading(false);
       }
@@ -48,7 +75,8 @@ export default function Overview() {
     return (
       <div className="space-y-8 animate-pulse">
         <div className="h-10 bg-slate-200 rounded-lg w-1/4"></div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+          <div className="h-32 bg-slate-200 rounded-3xl"></div>
           <div className="h-32 bg-slate-200 rounded-3xl"></div>
           <div className="h-32 bg-slate-200 rounded-3xl"></div>
           <div className="h-32 bg-slate-200 rounded-3xl"></div>
@@ -63,31 +91,38 @@ export default function Overview() {
           Platform Overview
         </h1>
         <p className="text-slate-500 mt-2 text-lg">
-          Real-time data and management stats.
+          Dữ liệu thống kê hệ thống theo thời gian thực.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <StatCard
-          title="Total Users"
+          title="Người Dùng"
           value={stats.userCount}
           icon={Users}
           color="text-purple-600"
           bg="bg-purple-50"
         />
         <StatCard
-          title="Flashcard Sets"
+          title="Bộ Flashcards"
           value={stats.flashcardCount}
           icon={Layers}
           color="text-amber-600"
           bg="bg-amber-50"
         />
         <StatCard
-          title="Dictionary Cache"
-          value={stats.dictionaryCount}
+          title="Từ Đang Theo Dõi (SRS)"
+          value={stats.totalSRSWords}
           icon={Languages}
           color="text-emerald-600"
           bg="bg-emerald-50"
+        />
+        <StatCard
+          title="Số Cấp Box SRS"
+          value={`${stats.totalBoxes} Boxes`}
+          icon={Boxes}
+          color="text-indigo-600"
+          bg="bg-indigo-50"
         />
       </div>
 
@@ -101,7 +136,7 @@ export default function Overview() {
           </div>
           <div className="space-y-6">
             <p className="text-slate-400 italic text-center py-10 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
-              Hệ thống đang hoạt động ổn định.
+              Hệ thống Spaced Repetition và Flashcards đang hoạt động ổn định.
             </p>
           </div>
         </div>
@@ -109,7 +144,7 @@ export default function Overview() {
         <div className="bg-gradient-to-br from-indigo-600 to-blue-700 p-10 rounded-3xl text-white shadow-xl shadow-blue-100">
           <h2 className="text-2xl font-bold mb-4 m-0">Ghi chú Quản trị viên</h2>
           <p className="text-blue-100 leading-relaxed text-base m-0">
-            Bạn có thể quản lý người dùng, tra cứu kho từ điển WSD cũng như tạo và biên tập các bộ thẻ Flashcard (thủ công, AI, động theo Leitner SRS) trực tiếp tại console này.
+            Bạn có thể phân quyền người dùng, quản trị kho từ điển WSD, cấu hình thuật toán Spaced Repetition (Leitner Boxes) cũng như biên tập các bộ thẻ Flashcard trực tiếp tại bảng điều khiển này.
           </p>
         </div>
       </div>

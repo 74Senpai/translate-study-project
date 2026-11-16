@@ -1,4 +1,3 @@
-import { Link } from "react-router-dom";
 import {
   Loader2,
   BookOpen,
@@ -7,27 +6,6 @@ import {
   HelpCircle,
   Layers,
 } from "lucide-react";
-
-const SLUG_MAPPING = {
-  // Tenses
-  "Simple Present": "simple-present",
-  "Present Continuous": "present-continuous",
-  "Present Perfect": "present-perfect",
-  "Present Perfect Continuous": "present-perfect-continuous",
-  "Simple Past": "simple-past",
-  "Past Continuous": "past-continuous",
-  "Past Perfect": "past-perfect",
-  "Past Perfect Continuous": "past-perfect-continuous",
-  "Future Simple": "simple-future",
-  "Future Continuous": "future-continuous",
-  "Future Perfect": "future-perfect",
-  "Near Future": "near-future",
-
-  // Sentence Types
-  "So sánh hơn (Comparative)": "adjective",
-  "So sánh nhất (Superlative)": "adjective",
-  "Câu điều kiện (Conditional)": "conditional-type-1",
-};
 
 /**
  * SentenceAnalysis component displays grammatical analysis & vocabulary breakdown.
@@ -74,18 +52,9 @@ export default function SentenceAnalysis({
                     </span>
                     <div className="flex items-center gap-2">
                       {item.tense.tense && item.tense.tense !== "Không xác định" && item.tense.tense !== "Unknown" ? (
-                        SLUG_MAPPING[item.tense.tense] ? (
-                          <Link
-                            to={`/library/topic/${SLUG_MAPPING[item.tense.tense]}`}
-                            className="px-3 py-1 bg-blue-50 text-blue-600 rounded-xl text-sm font-bold hover:bg-blue-100 transition-colors no-underline border border-blue-100"
-                          >
-                            {item.tense.tense}
-                          </Link>
-                        ) : (
-                          <span className="px-3 py-1 bg-blue-50 text-blue-600 rounded-xl text-sm font-bold border border-blue-100">
-                            {item.tense.tense}
-                          </span>
-                        )
+                        <span className="px-3 py-1 bg-blue-50 text-blue-600 rounded-xl text-sm font-bold border border-blue-100">
+                          {item.tense.tense}
+                        </span>
                       ) : (
                         <span className="px-3 py-1 bg-slate-100 text-slate-500 rounded-xl text-sm font-semibold border border-slate-200">
                           Không xác định
@@ -114,13 +83,6 @@ export default function SentenceAnalysis({
                                 <span className="px-3 py-1 bg-slate-100 text-slate-500 rounded-xl text-sm font-semibold border border-slate-200 self-start">
                                   Không xác định
                                 </span>
-                              ) : SLUG_MAPPING[type.type] ? (
-                                <Link
-                                  to={`/library/topic/${SLUG_MAPPING[type.type]}`}
-                                  className="px-3 py-1 bg-purple-50 text-purple-600 rounded-xl text-sm font-bold hover:bg-purple-100 transition-colors no-underline self-start border border-purple-100"
-                                >
-                                  {type.type}
-                                </Link>
                               ) : (
                                 <span className="px-3 py-1 bg-purple-50 text-purple-600 rounded-xl text-sm font-bold border border-purple-100 self-start">
                                   {type.type}

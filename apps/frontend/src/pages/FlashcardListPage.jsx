@@ -55,9 +55,31 @@ export default function FlashcardListPage() {
   const fetchLeitnerStats = async () => {
     try {
       const { data } = await axiosInstance.get("/flashcards/user-leitner-stats");
-      setLeitnerStats(data);
+      if (data && data.box_details && data.box_details.length > 0) {
+        setLeitnerStats(data);
+        return;
+      }
     } catch (err) {
       // Guest or not logged in, ignore
+    }
+
+    // Fallback: Đồng bộ cấu hình các box thực tế của hệ thống từ database
+    try {
+      const { data: cfg } = await axiosInstance.get("/flashcards/repetition-config");
+      if (cfg && Array.isArray(cfg.boxes)) {
+        const fallbackDetails = cfg.boxes.map((days, idx) => ({
+          box: idx + 1,
+          day_repetition: days,
+          count: 0,
+          ready_count: 0,
+        }));
+        setLeitnerStats((prev) => ({
+          ...prev,
+          box_details: fallbackDetails,
+        }));
+      }
+    } catch {
+      // ignore
     }
   };
 

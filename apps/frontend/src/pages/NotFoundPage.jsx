@@ -78,10 +78,10 @@ export default function NotFoundPage() {
               ← Về trang chủ
             </Link>
             <Link
-              to="/library"
+              to="/flashcards"
               className="px-8 py-4 bg-white text-slate-700 font-bold rounded-2xl border border-slate-200 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 text-sm no-underline"
             >
-              📚 Thư viện bài học
+              🎴 Flashcards học tập
             </Link>
           </div>
         </div>

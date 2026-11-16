@@ -35,6 +35,9 @@ axiosInstance.interceptors.request.use(
       url = path.replace("/admin/dictionary/", "/api/admin/dictionary/") + qs;
     } else if (path.startsWith("/admin/flashcards/")) {
       url = path.replace("/admin/flashcards/", "/api/admin/flashcards/") + qs;
+    } else if (path.startsWith("/admin/")) {
+      // Generic fallback: map any /admin/* route to /api/admin/*
+      url = "/api" + path + qs;
     } else if (path.startsWith("/cms/")) {
       url = `/api/admin${path}${qs}`;
     } else if (path === "/flashcards") {
