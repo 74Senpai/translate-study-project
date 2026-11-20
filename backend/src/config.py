@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     wsd_weight_ctx_definition: float = 10.0
     # M5: generated example (same word count) similarity
     wsd_weight_generated_example: float = 10.0
+    # M6 (Nâng cao): Translated sentence/context embedding similarity (cross-lingual)
+    wsd_weight_translated_embed: float = 0.0
     wsd_context_window_size: int = 5
     wsd_top_k: int = 6
     wsd_max_synonyms: int = 5
