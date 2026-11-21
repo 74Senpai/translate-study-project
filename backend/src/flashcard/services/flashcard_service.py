@@ -929,3 +929,64 @@ class FlashcardService:
     async def cleanup_old_sessions(self) -> Dict[str, Any]:
         """Dọn dẹp các session flashcard cũ quá 7 ngày."""
         return await self.repo.cleanup_old_sessions()
+
+    async def mark_word_as_invalid(
+        self,
+        word: str,
+        sense_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Đánh dấu một từ là không hợp lệ (sai nghĩa, lỗi chính tả, vô nghĩa).
+        - Cập nhật words: validation_status = 'invalid', is_validated = False, has_meaning = False
+        - Nếu có user_id: xóa khỏi user_words, user_sense_progress, user_sense_notes, user_word_statistics
+        - Từ này sẽ không bao giờ xuất hiện trong flashcard và kho từ học tập nữa.
+        """
+        clean_w = word.strip().lower()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        logger.info(f"Marking word '{clean_w}' as invalid (user: {user_id}, sense: {sense_id})")
+
+        if self.repo.supabase:
+            try:
+                # 1. Cập nhật bảng words
+                w_res = self.repo.supabase.table("words").select("id").eq("word_text", clean_w).limit(1).execute()
+                word_id = None
+                if w_res and w_res.data:
+                    word_id = w_res.data[0]["id"]
+                    self.repo.supabase.table("words").update({
+                        "is_validated": False,
+                        "validation_status": "invalid",
+                        "has_meaning": False,
+                        "updated_at": now_iso
+                    }).eq("id", word_id).execute()
+                else:
+                    new_w = self.repo.supabase.table("words").insert({
+                        "word_text": clean_w,
+                        "is_validated": False,
+                        "validation_status": "invalid",
+                        "has_meaning": False,
+                        "created_at": now_iso,
+                        "updated_at": now_iso
+                    }).execute()
+                    if new_w and new_w.data:
+                        word_id = new_w.data[0]["id"]
+
+                # 2. Xóa khỏi kho từ cá nhân nếu có user_id
+                if user_id:
+                    if word_id:
+                        self.repo.supabase.table("user_words").delete().eq("user_id", user_id).eq("word_id", word_id).execute()
+                    if sense_id:
+                        self.repo.supabase.table("user_sense_progress").delete().eq("user_id", user_id).eq("sense_id", sense_id).execute()
+                        self.repo.supabase.table("user_sense_notes").delete().eq("user_id", user_id).eq("sense_id", sense_id).execute()
+                    self.repo.supabase.table("user_word_statistics").delete().eq("user_id", user_id).eq("word", clean_w).execute()
+            except Exception as e:
+                logger.error(f"Error marking word '{clean_w}' as invalid in Supabase: {e}")
+                raise HTTPException(status_code=500, detail=f"Không thể cập nhật trạng thái từ: {str(e)}")
+
+        return {
+            "success": True,
+            "message": f"Đã đánh dấu từ '{clean_w}' là không hợp lệ. Từ này sẽ không xuất hiện trong flashcard nữa.",
+            "word": clean_w,
+            "status": "invalid"
+        }

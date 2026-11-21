@@ -17,6 +17,7 @@ from src.flashcard.models.flashcard_models import (
     FlashcardInitRequest,
     RepetitionScheduleResponse,
     UpdateRepetitionScheduleRequest,
+    MarkWordInvalidRequest,
 )
 from src.flashcard.services.flashcard_service import FlashcardService
 from src.middleware.auth import get_current_user, get_optional_current_user, require_admin
@@ -259,4 +260,22 @@ async def generate_ai_cards(
 async def cleanup_sessions(user: Optional[dict] = Depends(get_optional_current_user)):
     """Dọn dẹp các phiên học flashcard cũ."""
     return await service.cleanup_old_sessions()
+
+
+@router.post("/mark-invalid")
+async def mark_word_invalid(
+    req: MarkWordInvalidRequest,
+    user: Optional[dict] = Depends(get_optional_current_user)
+):
+    """
+    Đánh dấu từ không hợp lệ (nghĩa có vấn đề, typo, từ vô nghĩa).
+    Từ bị đánh dấu sẽ không bao giờ xuất hiện trong flashcard và kho từ học tập.
+    """
+    user_id = user.get("sub") or user.get("id") if user else None
+    return await service.mark_word_as_invalid(
+        word=req.word,
+        sense_id=req.sense_id,
+        user_id=user_id,
+        reason=req.reason
+    )
 

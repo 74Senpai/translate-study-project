@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import {
   X,
@@ -22,6 +22,10 @@ import {
   Crown,
   Flame,
   SkipForward,
+  Ban,
+  Flag,
+  ShieldCheck,
+  AlertTriangle,
 } from "lucide-react";
 import axiosInstance from "@/services/axiosInstance";
 import confetti from "canvas-confetti";
@@ -89,7 +93,6 @@ const getAudioContext = () => {
       if (globalAudioCtx.state === "suspended") {
         globalAudioCtx.resume().catch(() => {});
       } else if (globalAudioCtx.state === "running") {
-        // Play a silent 1-sample buffer to prevent iOS from sleeping the context
         try {
           const buf = globalAudioCtx.createBuffer(1, 1, 22050);
           const src = globalAudioCtx.createBufferSource();
@@ -112,10 +115,7 @@ const playCorrectSound = (streak, soundConfig) => {
     if (!ctx) return;
 
     const config = soundConfig?.correct;
-
-    // Pitch progression: 5% frequency increase per streak level, capped at +60% (1.60x)
     const pitchFactor = 1 + Math.min((streak - 1) * 0.05, 0.6);
-    // Volume progression: +4% volume per streak level, capped at +40% (1.40x)
     const volFactor = 1 + Math.min((streak - 1) * 0.04, 0.4);
 
     if (config) {
@@ -140,11 +140,9 @@ const playCorrectSound = (streak, soundConfig) => {
 
         const delay = config.note_delay || 0.12;
         const startTime = ctx.currentTime + noteIdx * delay;
-        // Pitch-shifted frequency
         osc.frequency.setValueAtTime(freq * pitchFactor, startTime);
 
         const duration = config.duration || 0.45;
-        // Volume-boosted peak volume, clamped at 0.85 to avoid distortion
         const peakVol = Math.min(0.85, (config.volume || 0.12) * volFactor);
 
         gain.gain.setValueAtTime(0, startTime);
@@ -160,7 +158,6 @@ const playCorrectSound = (streak, soundConfig) => {
       return;
     }
 
-    // Default Fallback
     if (streak >= 10) {
       const godlikeFrequencies = [
         523.25, 659.25, 783.99, 987.77, 1046.5, 1318.51, 1567.98,
@@ -446,18 +443,40 @@ const playFinisherSound = (soundConfig) => {
   }
 };
 
+const TYPING_TASK_TYPES = [
+  "fill",
+  "listen_write",
+  "def_write",
+  "context_def_vi",
+  "context_def_en",
+];
+
+// Mask target word inside context sentence when audio mode hasn't revealed it yet
+const maskWordInContext = (context, word) => {
+  if (!context || !word) return context;
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(`\\b${escaped}\\b`, "gi");
+  return context.replace(regex, "_____");
+};
+
 export default function FlashcardPlayerPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const extSessionId = location.state?.extensionSessionId;
+
   const { isAuthenticated } = useAuth();
   const { localProficiency, addLocalResult } = useSettings();
 
   const [showLimitModal, setShowLimitModal] = useState(false);
-
   const [loading, setLoading] = useState(true);
   const [set, setSet] = useState(null);
   const [currentCardIdx, setCurrentCardIdx] = useState(0);
   const [showExitModal, setShowExitModal] = useState(false);
+  const [showInvalidModal, setShowInvalidModal] = useState(false);
+  const [invalidatingCard, setInvalidatingCard] = useState(null);
+  const [isMarkingInvalid, setIsMarkingInvalid] = useState(false);
+  const [maxStreak, setMaxStreak] = useState(0);
   const [errorModal, setErrorModal] = useState({
     show: false,
     message: "",
@@ -469,10 +488,11 @@ export default function FlashcardPlayerPage() {
   const [sessionXpGained, setSessionXpGained] = useState(null);
   const [newXpTotal, setNewXpTotal] = useState(null);
   const [updatedStreak, setUpdatedStreak] = useState(null);
-  const [gameState, setGameState] = useState("start"); // start, playing, feedback, finished
+  const [gameState, setGameState] = useState("start"); // start, fastcard, playing, feedback, finished
   const [sessionId, setSessionId] = useState(null);
-  const [userAnswer, setUserAnswer] = useState(null); // depends on task type
+  const [userAnswer, setUserAnswer] = useState(null);
   const userAnswerRef = useRef(userAnswer);
+  const timeoutHandledRef = useRef(false);
 
   useEffect(() => {
     userAnswerRef.current = userAnswer;
@@ -480,7 +500,7 @@ export default function FlashcardPlayerPage() {
 
   const [isCorrect, setIsCorrect] = useState(null);
   const [showHint, setShowHint] = useState(false);
-  const [activeTaskType, setActiveTaskType] = useState(null); // choice, fill, complete
+  const [activeTaskType, setActiveTaskType] = useState(null);
 
   const [audioModeEnabled, setAudioModeEnabled] = useState(() => {
     if (!hasSpeechSupport) return false;
@@ -511,7 +531,7 @@ export default function FlashcardPlayerPage() {
   useEffect(() => {
     if (gameState === "playing") {
       const timer = setTimeout(() => {
-        if (activeTaskType === "fill") {
+        if (TYPING_TASK_TYPES.includes(activeTaskType)) {
           document.getElementById("fill-input")?.focus();
         } else if (activeTaskType === "complete") {
           document.getElementById("complete-input-0")?.focus();
@@ -540,55 +560,42 @@ export default function FlashcardPlayerPage() {
 
   const [activePatternIdx, setActivePatternIdx] = useState(null);
   const [attemptsLeft, setAttemptsLeft] = useState(0);
-  const [userResults, setUserResults] = useState([]); // Array of { card, isCorrect, userAnswer, targetAnswer }
+  const [userResults, setUserResults] = useState([]);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
 
-  // Pool nghĩa tiếng Việt và từ tiếng Anh từ toàn bộ cards trong session
-  // Frontend dùng để random options mỗi lần hiện card → options luôn thay đổi
   const [sessionPools, setSessionPools] = useState({ viPool: [], enPool: [] });
-  // Cache options cho card hiện tại (shuffle lại mỗi lần initCard)
   const [cardOptions, setCardOptions] = useState([]);
-
-  // Kiểm tra giọng đọc thực sự có sẵn ở trình duyệt
   const [hasVoices, setHasVoices] = useState(() => checkHasVoices());
 
   useEffect(() => {
     if (!hasSpeechSupport) return;
     const syncVoices = () => setHasVoices(checkHasVoices());
-    // voices có thể load async, nhất là lần đầu
     window.speechSynthesis.addEventListener("voiceschanged", syncVoices);
     syncVoices();
     return () =>
       window.speechSynthesis.removeEventListener("voiceschanged", syncVoices);
   }, []);
 
-  // Xây dựng pool từ tất cả cards khi bắt đầu session (hoặc khi set thay đổi)
+  // Xây dựng pool từ tất cả cards khi bắt đầu session
   useEffect(() => {
     if (!set?.cards?.length) return;
-    const viPool = [
-      ...new Set(
-        set.cards.map((c) => (c.meaning || "").trim()).filter(Boolean),
-      ),
-    ];
-    const enPool = [
-      ...new Set(
-        set.cards
-          .map((c) => (c.word || "").trim().toLowerCase())
-          .filter(Boolean),
-      ),
-    ];
-    setSessionPools({ viPool, enPool });
+    const viMap = new Map();
+    const enMap = new Map();
+
+    set.cards.forEach((c) => {
+      const m = (c.meaning || "").trim();
+      if (m && !viMap.has(m.toLowerCase())) viMap.set(m.toLowerCase(), m);
+
+      const w = (c.word || "").trim();
+      if (w && !enMap.has(w.toLowerCase())) enMap.set(w.toLowerCase(), w);
+    });
+
+    setSessionPools({
+      viPool: Array.from(viMap.values()),
+      enPool: Array.from(enMap.values()),
+    });
   }, [set]);
 
-  /**
-   * Build dynamic options cho một card từ session pool.
-   * Mỗi lần gọi trả về array options khác nhau (shuffle random distractors).
-   * @param {object} card - card hiện tại
-   * @param {string} taskType - 'choice'|'listen_choice'|'def_choice'
-   * @param {'vi'|'en'} answerLang - 'vi': đáp án là nghĩa VI (choice/listen_choice), 'en': đáp án là từ EN (def_choice)
-   * @param {Array} cardsList - danh sách cards đầy đủ phòng khi sessionPools chưa kịp cập nhật state
-   * @returns {Array<{text, is_correct}>}
-   */
   const buildDynamicOptions = (
     card,
     taskType,
@@ -605,16 +612,9 @@ export default function FlashcardPlayerPage() {
         ];
     const enPool = sessionPools.enPool?.length
       ? sessionPools.enPool
-      : [
-          ...new Set(
-            cards
-              .map((c) => (c.word || "").trim().toLowerCase())
-              .filter(Boolean),
-          ),
-        ];
+      : [...new Set(cards.map((c) => (c.word || "").trim()).filter(Boolean))];
 
     if (answerLang === "en") {
-      // def_choice: cho định nghĩa → chọn từ EN
       const correctText = (card.word || "").trim();
       const pool = enPool.filter(
         (w) => w.toLowerCase() !== correctText.toLowerCase(),
@@ -643,7 +643,6 @@ export default function FlashcardPlayerPage() {
       const options = [{ text: correctText, is_correct: true }, ...distractors];
       return options.sort(() => Math.random() - 0.5);
     } else {
-      // choice / listen_choice: hiện từ EN → chọn nghĩa VI
       const correctText = (card.meaning || "").trim();
       const pool = viPool.filter(
         (m) => m.toLowerCase() !== correctText.toLowerCase(),
@@ -674,28 +673,35 @@ export default function FlashcardPlayerPage() {
     }
   };
 
+  // Unlock Web Audio API on first user gesture
   useEffect(() => {
+    if (audioUnlocked) return;
     const unlock = () => {
       const ctx = getAudioContext();
-      if (ctx && ctx.state === "running") {
-        if (audioUnlocked) return;
+      if (!ctx) return;
+      if (ctx.state === "running") {
         setAudioUnlocked(true);
-        window.removeEventListener("touchstart", unlock);
-        window.removeEventListener("mousedown", unlock);
+      } else if (ctx.state === "suspended") {
+        ctx
+          .resume()
+          .then(() => {
+            if (ctx.state === "running") setAudioUnlocked(true);
+          })
+          .catch(() => {});
       }
     };
-    window.addEventListener("touchstart", unlock);
-    window.addEventListener("mousedown", unlock);
+    window.addEventListener("touchstart", unlock, { passive: true });
+    window.addEventListener("mousedown", unlock, { passive: true });
     return () => {
       window.removeEventListener("touchstart", unlock);
       window.removeEventListener("mousedown", unlock);
     };
-  }, []);
+  }, [audioUnlocked]);
 
   const [showReview, setShowReview] = useState(false);
   const [correctSelected, setCorrectSelected] = useState([]);
   const [wrongSelected, setWrongSelected] = useState([]);
-  const [usage, setUsage] = useState(null); // { remaining_attempts, daily_limit, reset_at, can_play }
+  const [usage, setUsage] = useState(null);
   const [countdown, setCountdown] = useState("");
   const [streak, setStreak] = useState(0);
   const [soundStreak, setSoundStreak] = useState(0);
@@ -703,17 +709,208 @@ export default function FlashcardPlayerPage() {
   const [fastCards, setFastCards] = useState([]);
   const [currentFastCardIdx, setCurrentFastCardIdx] = useState(0);
   const [fastCardTimeLeft, setFastCardTimeLeft] = useState(5);
-  const [achievementToasts, setAchievementToasts] = useState([]); // Array of { id, type, word, meaning, title, xp }
-
-  const addAchievementToast = (toastData) => {
-    const id = crypto.randomUUID();
-    setAchievementToasts((prev) => [...prev, { ...toastData, id }]);
-    setTimeout(() => {
-      setAchievementToasts((prev) => prev.filter((t) => t.id !== id));
-    }, toastData.duration || 4500);
-  };
+  const [achievementToasts, setAchievementToasts] = useState([]);
   const [skipCountdown, setSkipCountdown] = useState(3);
   const [canSkipFastCard, setCanSkipFastCard] = useState(false);
+
+  const addAchievementToast = (toastData) => {
+    const toastId =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`;
+    setAchievementToasts((prev) => [...prev, { ...toastData, id: toastId }]);
+    setTimeout(() => {
+      setAchievementToasts((prev) => prev.filter((t) => t.id !== toastId));
+    }, toastData.duration || 4500);
+  };
+
+  const handleMarkInvalid = async () => {
+    const targetCard = invalidatingCard || set?.cards?.[currentCardIdx];
+    if (!targetCard || !targetCard.word) {
+      setShowInvalidModal(false);
+      return;
+    }
+
+    setIsMarkingInvalid(true);
+    try {
+      await axiosInstance.post("/flashcards/mark-invalid", {
+        word: targetCard.word,
+        sense_id: targetCard.sense_id,
+      });
+
+      addAchievementToast({
+        type: "info",
+        title: "Đã loại bỏ từ không hợp lệ",
+        message: `Từ "${targetCard.word}" đã được xóa khỏi danh sách ôn tập.`,
+      });
+
+      setShowInvalidModal(false);
+      setInvalidatingCard(null);
+
+      // Loại bỏ thẻ khỏi userResults nếu đã có
+      setUserResults((prev) =>
+        prev.filter((r) => r.word?.toLowerCase() !== targetCard.word?.toLowerCase()),
+      );
+
+      // Loại bỏ thẻ khỏi danh sách thẻ của phiên học
+      const updatedCards = (set?.cards || []).filter(
+        (c) => c.word?.toLowerCase() !== targetCard.word?.toLowerCase(),
+      );
+
+      if (updatedCards.length === 0) {
+        setGameState("finished");
+      } else {
+        const nextIdx = currentCardIdx >= updatedCards.length ? 0 : currentCardIdx;
+        setSet((prev) => ({ ...prev, cards: updatedCards }));
+        setCurrentCardIdx(nextIdx);
+        setGameState("playing");
+        setUserAnswer(null);
+        setIsCorrect(null);
+        setShowHint(false);
+        setDynamicHint("");
+        setAttemptsLeft(3);
+        setCorrectSelected([]);
+        setWrongSelected([]);
+        initCard(nextIdx, updatedCards);
+      }
+    } catch (err) {
+      console.error("Failed to mark word invalid:", err);
+      alert(err?.response?.data?.detail || "Không thể đánh dấu từ không hợp lệ.");
+    } finally {
+      setIsMarkingInvalid(false);
+    }
+  };
+
+  const handleMarkInvalidReview = async (word, sense_id) => {
+    if (!word) return;
+    try {
+      await axiosInstance.post("/flashcards/mark-invalid", {
+        word: word,
+        sense_id: sense_id,
+      });
+      addAchievementToast({
+        type: "info",
+        title: "Đã loại bỏ từ không hợp lệ",
+        message: `Từ "${word}" đã được xóa khỏi hệ thống.`,
+      });
+      setUserResults((prev) =>
+        prev.map((r) =>
+          r.word?.toLowerCase() === word.toLowerCase()
+            ? { ...r, is_invalidated: true }
+            : r,
+        ),
+      );
+    } catch (err) {
+      console.error("Failed to mark word invalid in review:", err);
+    }
+  };
+
+  const initCard = (idx, cardsOverride = null) => {
+    const cards = cardsOverride || set?.cards || [];
+    const card = cards[idx];
+    if (!card) return;
+    timeoutHandledRef.current = false;
+    setTimeLeft(card.timer || 15);
+    setCurrentCardIdx(idx);
+    setIsCorrect(null);
+    setShowHint(false);
+    setDynamicHint("");
+    setAttemptsLeft(3);
+
+    const backendTask = card.selected_task_type;
+    const canListen =
+      !!card.audio_url || (hasSpeechSupport && (hasVoices || checkHasVoices()));
+    const LISTEN_TASKS = ["listen_choice", "listen_write"];
+
+    const enabledTasks = [];
+    if (card.tasks?.choice?.enabled) enabledTasks.push("choice");
+    if (card.tasks?.fill?.enabled) enabledTasks.push("fill");
+    if (card.tasks?.complete?.enabled) enabledTasks.push("complete");
+    if (card.tasks?.listen_choice?.enabled && canListen)
+      enabledTasks.push("listen_choice");
+    if (card.tasks?.listen_write?.enabled && canListen)
+      enabledTasks.push("listen_write");
+    if (card.tasks?.def_choice?.enabled) enabledTasks.push("def_choice");
+    if (card.tasks?.def_write?.enabled) enabledTasks.push("def_write");
+
+    let pickedTask;
+    if (backendTask && card.tasks?.[backendTask]?.enabled !== false) {
+      if (LISTEN_TASKS.includes(backendTask) && !canListen) {
+        pickedTask =
+          backendTask === "listen_choice"
+            ? "choice"
+            : backendTask === "listen_write"
+              ? "fill"
+              : "choice";
+        if (!enabledTasks.includes(pickedTask))
+          pickedTask = enabledTasks[0] || "choice";
+      } else {
+        pickedTask = backendTask;
+      }
+    } else {
+      pickedTask =
+        enabledTasks[Math.floor(Math.random() * enabledTasks.length)] ||
+        "choice";
+    }
+    setActiveTaskType(pickedTask);
+
+    let currentOptions = [];
+    if (pickedTask === "choice" || pickedTask === "listen_choice") {
+      currentOptions = buildDynamicOptions(card, pickedTask, "vi", cards);
+      setCardOptions(currentOptions);
+    } else if (pickedTask === "def_choice") {
+      currentOptions = buildDynamicOptions(card, pickedTask, "en", cards);
+      setCardOptions(currentOptions);
+    } else {
+      setCardOptions([]);
+    }
+
+    const randomAudio = Math.random() < 0.4;
+    const isAudio =
+      audioModeEnabled &&
+      canListen &&
+      (pickedTask === "choice" || pickedTask === "fill") &&
+      !card.is_dynamic;
+    setIsAudioMode(isAudio ? randomAudio : false);
+    setWordRevealed(false);
+
+    if (
+      pickedTask === "choice" ||
+      pickedTask === "listen_choice" ||
+      pickedTask === "def_choice"
+    ) {
+      const taskKey =
+        pickedTask === "listen_choice"
+          ? "listen_choice"
+          : pickedTask === "def_choice"
+            ? "def_choice"
+            : "choice";
+      const taskData = card.tasks?.[taskKey] || card.tasks?.choice;
+      const optsList =
+        currentOptions.length > 0 ? currentOptions : taskData?.options || [];
+      const wrongCount = optsList.filter((o) => !o.is_correct).length;
+      setAttemptsLeft(wrongCount || 1);
+      setCorrectSelected([]);
+      setWrongSelected([]);
+      setUserAnswer(
+        card.tasks?.choice?.multiple && pickedTask === "choice" ? [] : null,
+      );
+    } else if (TYPING_TASK_TYPES.includes(pickedTask)) {
+      setUserAnswer("");
+      setAttemptsLeft(3);
+    } else if (pickedTask === "complete") {
+      const patterns = card.tasks?.complete?.patterns || [];
+      const pIdx =
+        patterns.length > 0 ? Math.floor(Math.random() * patterns.length) : 0;
+      setActivePatternIdx(pIdx);
+      const pattern = patterns[pIdx];
+      const totalBlankChars = pattern
+        ? (pattern.blanks || []).reduce((acc, b) => acc + (b?.length || 0), 0)
+        : 0;
+      setUserAnswer(new Array(totalBlankChars).fill(""));
+      setAttemptsLeft(3);
+    }
+  };
 
   const startChallenge = async (forceContinue = false) => {
     if (loading) return;
@@ -733,20 +930,15 @@ export default function FlashcardPlayerPage() {
         usage?.event_status === "ended")
     )
       return;
-    // Resume and unlock global AudioContext on direct user gesture click
+
     getAudioContext();
 
     try {
       setLoading(true);
       let data;
       if (extSessionId || (id && id.startsWith("ext_session_"))) {
-        // Session is already loaded via fetchSet. Use the current state.
         data = set;
       } else {
-        // Route to the correct API endpoint based on auth status & box selection
-        // - /start-box/:box → starts session filtered by specific Leitner box
-        // - /start          → requires valid JWT, enforces daily limits, creates server session
-        // - /start-guest    → no auth required, only works for unlimited sets (daily_limit === 0)
         const searchParams = new URLSearchParams(window.location.search);
         const boxParam = searchParams.get("box");
         let endpoint = isAuthenticated
@@ -762,26 +954,26 @@ export default function FlashcardPlayerPage() {
         setSessionId(data.session_id);
       }
 
-      if (!data.cards || data.cards.length === 0) {
+      if (!data?.cards || data.cards.length === 0) {
         setErrorModal({
           show: true,
-          message:
-            "Bá»™ tháº» nĂ y hiá»‡n chÆ°a cĂ³ dá»¯ liá»‡u tháº» nĂ o Ä‘á»ƒ luyá»‡n táº­p.",
+          message: "Bộ thẻ này hiện chưa có dữ liệu thẻ nào để luyện tập.",
           navigateBack: true,
         });
-        setLoading(false);
         return;
       }
+
       setStreak(0);
       setSoundStreak(0);
       setScore(0);
       setUserResults([]);
       setShowReview(false);
+      setSessionXpGained(null);
+      setNewXpTotal(null);
+      setUpdatedStreak(null);
 
-      // If user has mastered all cards, show the mastered modal (unless they chose to continue)
       if (data.all_mastered && !forceContinue) {
         setShowMasteredModal(true);
-        setLoading(false);
         return;
       }
 
@@ -792,7 +984,6 @@ export default function FlashcardPlayerPage() {
         return;
       }
 
-      // Filter eligible cards for Fast Card warm-up phase (new or user proficiency <= -50)
       const eligibleFast = (data.cards || []).filter((c) => {
         const attempts = c.user_attempts !== undefined ? c.user_attempts : 0;
         const proficiency =
@@ -816,7 +1007,6 @@ export default function FlashcardPlayerPage() {
       const detail = err.response?.data?.detail;
 
       if (status === 401) {
-        // Token expired or missing — redirect to login
         navigate(`/login?redirect=/flashcards/play/${id}`);
         return;
       }
@@ -833,158 +1023,29 @@ export default function FlashcardPlayerPage() {
     }
   };
 
-  const initCard = (idx, cardsOverride = null) => {
-    const cards = cardsOverride || set?.cards || [];
-    const card = cards[idx];
-    if (!card) return;
-    setTimeLeft(card.timer || 15);
-    setCurrentCardIdx(idx);
-    setIsCorrect(null);
-    setShowHint(false);
-    setDynamicHint("");
-    setAttemptsLeft(3);
-
-    // Đọc task type do backend quyết định (theo proficiency spec mục 4)
-    // Fallback về random nếu backend chưa trả về (backward compat)
-    const backendTask = card.selected_task_type;
-
-    // Kiểm tra xem thiết bị có hỗ trợ nghe thực sự không
-    // (phải có cả speechSynthesis API lẫn voices đã load, hoặc card có audio_url)
-    const canListen =
-      !!card.audio_url || (hasSpeechSupport && (hasVoices || checkHasVoices()));
-    const LISTEN_TASKS = ["listen_choice", "listen_write"];
-
-    const enabledTasks = [];
-    if (card.tasks?.choice?.enabled) enabledTasks.push("choice");
-    if (card.tasks?.fill?.enabled) enabledTasks.push("fill");
-    if (card.tasks?.complete?.enabled) enabledTasks.push("complete");
-    // Chỉ thêm listen tasks nếu trình duyệt/thiết bị thực sự hỗ trợ audio
-    if (card.tasks?.listen_choice?.enabled && canListen)
-      enabledTasks.push("listen_choice");
-    if (card.tasks?.listen_write?.enabled && canListen)
-      enabledTasks.push("listen_write");
-    if (card.tasks?.def_choice?.enabled) enabledTasks.push("def_choice");
-    if (card.tasks?.def_write?.enabled) enabledTasks.push("def_write");
-
-    let pickedTask;
-    if (backendTask && card.tasks?.[backendTask]?.enabled !== false) {
-      // Backend đã chọn sẵn — nhưng nếu là listen task mà không có audio → fallback
-      if (LISTEN_TASKS.includes(backendTask) && !canListen) {
-        // Fallback: dùng non-listen equivalent hoặc choice
-        pickedTask =
-          backendTask === "listen_choice"
-            ? "choice"
-            : backendTask === "listen_write"
-              ? "fill"
-              : "choice";
-        // Đảm bảo fallback task có trong enabled list (hoặc mặc định choice)
-        if (!enabledTasks.includes(pickedTask))
-          pickedTask = enabledTasks[0] || "choice";
-      } else {
-        pickedTask = backendTask;
-      }
-    } else {
-      // Fallback: chọn ngẫu nhiên trong các task enabled (không bao gồm listen nếu không support)
-      pickedTask =
-        enabledTasks[Math.floor(Math.random() * enabledTasks.length)] ||
-        "choice";
-    }
-    setActiveTaskType(pickedTask);
-
-    // Build dynamic options cho choice tasks từ session pool (thay đổi mỗi lần)
-    let currentOptions = [];
-    if (pickedTask === "choice" || pickedTask === "listen_choice") {
-      currentOptions = buildDynamicOptions(card, pickedTask, "vi", cards);
-      setCardOptions(currentOptions);
-    } else if (pickedTask === "def_choice") {
-      currentOptions = buildDynamicOptions(card, pickedTask, "en", cards);
-      setCardOptions(currentOptions);
-    } else {
-      setCardOptions([]);
-    }
-
-    // Decide if this card is presented in Audio Mode
-    const randomAudio = Math.random() < 0.4;
-    const isAudio =
-      audioModeEnabled &&
-      canListen &&
-      (pickedTask === "choice" || pickedTask === "fill") &&
-      !card.is_dynamic;
-    setIsAudioMode(isAudio ? randomAudio : false);
-    setWordRevealed(false);
-
-    // Initial state for choice tasks
-    if (
-      pickedTask === "choice" ||
-      pickedTask === "listen_choice" ||
-      pickedTask === "def_choice"
-    ) {
-      const taskKey =
-        pickedTask === "listen_choice"
-          ? "listen_choice"
-          : pickedTask === "def_choice"
-            ? "def_choice"
-            : "choice";
-      const taskData = card.tasks?.[taskKey] || card.tasks?.choice;
-      const optsList =
-        currentOptions.length > 0 ? currentOptions : taskData?.options || [];
-      const wrongCount = optsList.filter((o) => !o.is_correct).length;
-      setAttemptsLeft(wrongCount || 1);
-      setCorrectSelected([]);
-      setWrongSelected([]);
-      setUserAnswer(
-        card.tasks?.choice?.multiple && pickedTask === "choice" ? [] : null,
-      );
-    } else if (
-      pickedTask === "fill" ||
-      pickedTask === "listen_write" ||
-      pickedTask === "def_write" ||
-      pickedTask === "context_def_vi" ||
-      pickedTask === "context_def_en"
-    ) {
-      setUserAnswer("");
-      setAttemptsLeft(3); // Default 3 tries for typing
-    } else if (pickedTask === "complete") {
-      const patterns = card.tasks?.complete?.patterns || [];
-      const pIdx =
-        patterns.length > 0 ? Math.floor(Math.random() * patterns.length) : 0;
-      setActivePatternIdx(pIdx);
-      const pattern = patterns[pIdx];
-      // Total boxes = sum of lengths of all blanks
-      const totalBlankChars = pattern
-        ? (pattern.blanks || []).reduce((acc, b) => acc + (b?.length || 0), 0)
-        : 0;
-      setUserAnswer(new Array(totalBlankChars).fill(""));
-      setAttemptsLeft(3);
-    }
-  };
-
-  const handleNextFastCard = () => {
+  const handleNextFastCard = useCallback(() => {
     if (currentFastCardIdx < fastCards.length - 1) {
       setCurrentFastCardIdx((prev) => prev + 1);
       setFastCardTimeLeft(5);
       setCanSkipFastCard(false);
       setSkipCountdown(3);
     } else {
-      // Fast cards finished! Start main gameplay
       setGameState("playing");
-      initCard(0, set.cards);
+      initCard(0, set?.cards);
     }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentFastCardIdx, fastCards.length, set]);
 
   const handleSkipAllFastCards = () => {
     setGameState("playing");
-    initCard(0, set.cards);
+    initCard(0, set?.cards);
   };
 
-  const performCheck = (answer, isTimeout = false) => {
-    const card = set.cards[currentCardIdx];
-    let correct = false;
-
-    // Validation logic based on activeTaskType
-    if (activeTaskType === "choice" || activeTaskType === "listen_choice") {
-      const taskKey =
-        activeTaskType === "listen_choice" ? "listen_choice" : "choice";
+  // Evaluate correctness for any task type
+  const evaluateAnswer = (card, taskType, answer) => {
+    if (!card) return false;
+    if (taskType === "choice" || taskType === "listen_choice") {
+      const taskKey = taskType === "listen_choice" ? "listen_choice" : "choice";
       const taskData = card.tasks?.[taskKey] || card.tasks?.choice;
       const optsList =
         cardOptions.length > 0 ? cardOptions : taskData?.options || [];
@@ -994,31 +1055,37 @@ export default function FlashcardPlayerPage() {
       if (correctOpts.length === 0 && card.meaning) {
         correctOpts.push(card.meaning.trim());
       }
-      if (taskData?.multiple) {
-        correct =
+      if (taskData?.multiple && taskType === "choice") {
+        return (
           (answer || []).length === correctOpts.length &&
-          (answer || []).every((u) => correctOpts.includes(u));
-      } else {
-        const singleAns = Array.isArray(answer) ? answer[0] : answer;
-        correct = correctOpts.includes(singleAns);
+          (answer || []).every((u) => correctOpts.includes(u))
+        );
       }
-    } else if (
-      activeTaskType === "fill" ||
-      activeTaskType === "listen_write" ||
-      activeTaskType === "def_write"
+      const singleAns = Array.isArray(answer) ? answer[0] : answer;
+      return correctOpts.includes(singleAns);
+    }
+
+    if (
+      taskType === "fill" ||
+      taskType === "listen_write" ||
+      taskType === "def_write"
     ) {
       const taskKey =
-        activeTaskType === "listen_write"
+        taskType === "listen_write"
           ? "listen_write"
-          : activeTaskType === "def_write"
+          : taskType === "def_write"
             ? "def_write"
             : "fill";
       const taskData = card.tasks?.[taskKey] || card.tasks?.fill;
       const answerStr = Array.isArray(answer) ? answer.join("") : answer || "";
-      correct = (taskData?.answers || [card.word]).some(
+      const validAnswers =
+        taskData?.answers?.length > 0 ? taskData.answers : [card.word || ""];
+      return validAnswers.some(
         (a) => a.toLowerCase().trim() === answerStr.toLowerCase().trim(),
       );
-    } else if (activeTaskType === "def_choice") {
+    }
+
+    if (taskType === "def_choice") {
       const taskData = card.tasks?.def_choice;
       const optsList =
         cardOptions.length > 0 ? cardOptions : taskData?.options || [];
@@ -1029,49 +1096,47 @@ export default function FlashcardPlayerPage() {
         correctOpts.push(card.word.trim());
       }
       const singleAns = Array.isArray(answer) ? answer[0] : answer;
-      correct = correctOpts.includes(singleAns);
-    } else if (
-      activeTaskType === "context_def_vi" ||
-      activeTaskType === "context_def_en"
-    ) {
-      // Write-answer tasks: so sánh với meaning hoặc definition
+      return correctOpts.includes(singleAns);
+    }
+
+    if (taskType === "context_def_vi" || taskType === "context_def_en") {
       const answerStr = (Array.isArray(answer) ? answer.join("") : answer || "")
         .toLowerCase()
         .trim();
       const expected =
-        activeTaskType === "context_def_en"
+        taskType === "context_def_en"
           ? (card.definition_en || "").toLowerCase().trim()
           : (card.meaning || "").toLowerCase().trim();
-      correct =
-        answerStr.length > 0 &&
+      if (!expected) return false;
+      const minLen = Math.min(2, expected.length);
+      return (
+        answerStr.length >= minLen &&
         (answerStr === expected ||
           expected.includes(answerStr) ||
-          answerStr.includes(expected));
-    } else if (activeTaskType === "complete") {
-      const pattern = card.tasks?.complete?.patterns?.[activePatternIdx];
-      if (!pattern) {
-        correct = false;
-      } else {
-        const correctStr = pattern.blanks.join("");
-        const answerStr = Array.isArray(answer)
-          ? answer.join("")
-          : answer || "";
-        correct =
-          correctStr.toLowerCase().trim() === answerStr.toLowerCase().trim();
-      }
+          answerStr.includes(expected))
+      );
     }
 
-    // On timeout: all tasks except fill-type auto-fail
-    const isTypingTask = [
-      "fill",
-      "listen_write",
-      "def_write",
-      "context_def_vi",
-      "context_def_en",
-    ].includes(activeTaskType);
+    if (taskType === "complete") {
+      const pattern = card.tasks?.complete?.patterns?.[activePatternIdx];
+      if (!pattern) return false;
+      const correctStr = (pattern.blanks || []).join("");
+      const answerStr = Array.isArray(answer) ? answer.join("") : answer || "";
+      return correctStr.toLowerCase().trim() === answerStr.toLowerCase().trim();
+    }
+
+    return false;
+  };
+
+  const performCheck = (answer, isTimeout = false) => {
+    if (gameState !== "playing") return;
+    const card = set?.cards?.[currentCardIdx];
+    if (!card) return;
+
+    let correct = evaluateAnswer(card, activeTaskType, answer);
+    const isTypingTask = TYPING_TASK_TYPES.includes(activeTaskType);
     if (isTimeout && !isTypingTask) correct = false;
 
-    // Helper: get the correct answer string for display
     const getTargetAnswer = () => {
       if (activeTaskType === "choice" || activeTaskType === "listen_choice") {
         const optsList =
@@ -1080,11 +1145,11 @@ export default function FlashcardPlayerPage() {
             : card.tasks?.[activeTaskType]?.options ||
               card.tasks?.choice?.options ||
               [];
-        const correct = optsList
+        const correctTxt = optsList
           .filter((o) => o.is_correct)
           .map((o) => o.text)
           .join(", ");
-        return correct || card.meaning || "";
+        return correctTxt || card.meaning || "";
       }
       if (
         activeTaskType === "fill" ||
@@ -1098,18 +1163,20 @@ export default function FlashcardPlayerPage() {
               ? "def_write"
               : "fill";
         const taskData = card.tasks?.[taskKey] || card.tasks?.fill;
-        return (taskData?.answers || [card.word]).join(" | ");
+        const answers =
+          taskData?.answers?.length > 0 ? taskData.answers : [card.word];
+        return answers.filter(Boolean).join(" | ");
       }
       if (activeTaskType === "def_choice") {
         const optsList =
           cardOptions.length > 0
             ? cardOptions
             : card.tasks?.def_choice?.options || [];
-        const correct = optsList
+        const correctTxt = optsList
           .filter((o) => o.is_correct)
           .map((o) => o.text)
           .join(", ");
-        return correct || card.word || "";
+        return correctTxt || card.word || "";
       }
       if (activeTaskType === "context_def_vi") return card.meaning || "";
       if (activeTaskType === "context_def_en")
@@ -1124,7 +1191,6 @@ export default function FlashcardPlayerPage() {
       return card.meaning || card.word || "";
     };
 
-    // Save result with rich context
     const resultObj = {
       card,
       isCorrect: correct,
@@ -1152,7 +1218,6 @@ export default function FlashcardPlayerPage() {
       }, 0);
     }
 
-    // 1. Background save immediately
     const payload = {
       card_id: card.id,
       set_id: set?.id || id,
@@ -1168,7 +1233,6 @@ export default function FlashcardPlayerPage() {
     axiosInstance
       .post("/flashcards/submit-answer", payload)
       .then(({ data }) => {
-        // Update result object with fresh server proficiency
         setUserResults((prev) => {
           const lastIdx = prev.length - 1;
           if (lastIdx < 0) return prev;
@@ -1193,8 +1257,6 @@ export default function FlashcardPlayerPage() {
           );
           return;
         }
-
-        // 2. Fallback to localStorage if offline or network error
         try {
           const queue = JSON.parse(
             localStorage.getItem("flashcard_sync_queue") || "[]",
@@ -1210,11 +1272,12 @@ export default function FlashcardPlayerPage() {
     if (correct) {
       const nextStreak = streak + 1;
       setStreak(nextStreak);
+      setMaxStreak((prev) => Math.max(prev, nextStreak));
       const nextSoundStreak = soundStreak + 1;
       setSoundStreak(nextSoundStreak);
       playCorrectSound(nextSoundStreak, set.settings?.sound_config);
-      speakWord(card.word);
-      setScore((prev) => prev + card.points);
+      playCardAudio(card);
+      setScore((prev) => prev + (card.points || 0));
       confetti({
         particleCount: 40,
         spread: 70,
@@ -1232,68 +1295,55 @@ export default function FlashcardPlayerPage() {
   };
 
   const handleTextCheck = (answerStr) => {
-    const card = set.cards[currentCardIdx];
-    let correct = false;
+    if (gameState !== "playing") return;
+    const card = set?.cards?.[currentCardIdx];
+    if (!card) return;
 
-    if (activeTaskType === "fill") {
-      correct = card.tasks.fill.answers.some(
-        (a) => a.toLowerCase().trim() === answerStr.toLowerCase().trim(),
-      );
-    } else {
-      const pattern = card.tasks.complete.patterns[activePatternIdx];
-      const correctStr = pattern.blanks.join("");
-      correct =
-        correctStr.toLowerCase().trim() === answerStr.toLowerCase().trim();
-    }
+    const correct = evaluateAnswer(card, activeTaskType, answerStr);
 
     if (correct) {
       performCheck(answerStr);
     } else {
-      // Clear and let retry if attempts left
-      setAttemptsLeft((prev) => {
-        if (prev <= 1) {
-          performCheck(answerStr, false); // Fail
-          return 0;
-        }
-        // Visual feedback for wrong
-        setIsCorrect(false);
-        setTimeout(() => {
-          setIsCorrect(null);
-          if (activeTaskType === "fill") {
-            setUserAnswer("");
-            document.getElementById("fill-input")?.focus();
-          } else {
-            const pattern = card.tasks.complete.patterns[activePatternIdx];
-            const totalChars = (pattern.blanks || []).reduce(
-              (acc, b) => acc + (b?.length || 0),
-              0,
-            );
-            setUserAnswer(new Array(totalChars).fill(""));
-            document.getElementById("complete-input-0")?.focus();
-          }
-        }, 800);
+      if (attemptsLeft <= 1) {
+        setAttemptsLeft(0);
+        performCheck(answerStr, false);
+        return;
+      }
 
-        return prev - 1;
-      });
+      setAttemptsLeft((prev) => Math.max(0, prev - 1));
+      setIsCorrect(false);
+      playWrongSound(set.settings?.sound_config);
+
+      setTimeout(() => {
+        setIsCorrect(null);
+        if (TYPING_TASK_TYPES.includes(activeTaskType)) {
+          setUserAnswer("");
+          document.getElementById("fill-input")?.focus();
+        } else if (activeTaskType === "complete") {
+          const pattern = card.tasks?.complete?.patterns?.[activePatternIdx];
+          const totalChars = (pattern?.blanks || []).reduce(
+            (acc, b) => acc + (b?.length || 0),
+            0,
+          );
+          setUserAnswer(new Array(totalChars).fill(""));
+          document.getElementById("complete-input-0")?.focus();
+        }
+      }, 650);
     }
   };
 
-  // Fast Card Timer Countdown
+  // Fast Card Timer Countdown (pure effect, no side effects inside state updater)
   useEffect(() => {
-    let timer;
-    if (gameState === "fastcard" && fastCardTimeLeft > 0) {
-      timer = setInterval(() => {
-        setFastCardTimeLeft((prev) => {
-          if (prev <= 1) {
-            handleNextFastCard();
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+    if (gameState !== "fastcard") return;
+    if (fastCardTimeLeft <= 0) {
+      handleNextFastCard();
+      return;
     }
-    return () => clearInterval(timer);
-  }, [gameState, fastCardTimeLeft, currentFastCardIdx, fastCards]);
+    const timer = setTimeout(() => {
+      setFastCardTimeLeft((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [gameState, fastCardTimeLeft, handleNextFastCard]);
 
   // Fast Card Keyboard skip (Any Key)
   useEffect(() => {
@@ -1307,40 +1357,31 @@ export default function FlashcardPlayerPage() {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [gameState, currentFastCardIdx, fastCards, canSkipFastCard]);
+  }, [gameState, canSkipFastCard, handleNextFastCard]);
 
   // Fast Card Skip Countdown
   useEffect(() => {
-    if (gameState === "fastcard") {
-      const interval = setInterval(() => {
-        setSkipCountdown((prev) => {
-          if (prev <= 1) {
-            setCanSkipFastCard(true);
-            clearInterval(interval);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [gameState, currentFastCardIdx]);
+    if (gameState !== "fastcard" || skipCountdown <= 0) return;
+    const timer = setTimeout(() => {
+      setSkipCountdown((prev) => {
+        const next = Math.max(0, prev - 1);
+        if (next === 0) setCanSkipFastCard(true);
+        return next;
+      });
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [gameState, skipCountdown, currentFastCardIdx]);
 
-  // Sequential Unlocked Word Toasts on Finish - REMOVED, now happens per card
   // Speak fast card word when it appears
   useEffect(() => {
     if (gameState === "fastcard" && fastCards[currentFastCardIdx]) {
-      speakWord(fastCards[currentFastCardIdx].word);
+      playCardAudio(fastCards[currentFastCardIdx]);
     }
   }, [gameState, currentFastCardIdx, fastCards]);
-
-  const location = useLocation();
-  const extSessionId = location.state?.extensionSessionId;
 
   const fetchSet = async () => {
     try {
       if (extSessionId) {
-        // Load the session directly from the extension-session API
         const { data } = await axiosInstance.get(
           `/flashcards/extension-session/${extSessionId}`,
         );
@@ -1353,12 +1394,10 @@ export default function FlashcardPlayerPage() {
           reset_at: null,
           event_status: "active",
         });
-        setLoading(false);
         return;
       }
 
       if (id && id.startsWith("ext_session_")) {
-        // Skip fetching normal set since it is a session ID and it will be handled by the direct session loader in useEffect
         return;
       }
 
@@ -1371,7 +1410,6 @@ export default function FlashcardPlayerPage() {
       if (setRes.data.all_mastered) {
         setShowMasteredModal(true);
       }
-      setLoading(false);
     } catch (err) {
       console.error(err);
       setErrorModal({
@@ -1380,14 +1418,13 @@ export default function FlashcardPlayerPage() {
           "Không thể tải thông tin thử thách hoặc dữ liệu lượt chơi của bộ flashcard này.",
         navigateBack: true,
       });
+    } finally {
+      setLoading(false);
     }
   };
 
   useEffect(() => {
     if (!extSessionId && id && id.startsWith("ext_session_")) {
-      // It's an extension session URL but location.state was lost/empty.
-      // We will treat the URL ID as the session ID.
-      // This is a robust fallback when reloading the page.
       const urlSessionId = id;
       const fetchSessionDirect = async () => {
         try {
@@ -1403,7 +1440,6 @@ export default function FlashcardPlayerPage() {
             reset_at: null,
             event_status: "active",
           });
-          setLoading(false);
         } catch (err) {
           console.error(err);
           setErrorModal({
@@ -1411,6 +1447,8 @@ export default function FlashcardPlayerPage() {
             message: "Phiên học của extension không tồn tại hoặc đã hết hạn.",
             navigateBack: true,
           });
+        } finally {
+          setLoading(false);
         }
       };
       fetchSessionDirect();
@@ -1424,10 +1462,9 @@ export default function FlashcardPlayerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, extSessionId]);
 
-  // Prefetch TTS Voices on mount to eliminate async getVoices loading delay on mobile devices
+  // Prefetch TTS Voices on mount
   useEffect(() => {
     if (typeof window !== "undefined" && window.speechSynthesis) {
-      // Trigger voice retrieval instantly to warm up the TTS engine list
       window.speechSynthesis.getVoices();
       const handleVoicesChanged = () => {
         window.speechSynthesis.getVoices();
@@ -1469,20 +1506,23 @@ export default function FlashcardPlayerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usage?.reset_at]);
 
-  // Auto-check for text tasks
+  // Auto-check for complete task (guarded against empty array & retry animation)
   useEffect(() => {
-    if (gameState !== "playing") return;
+    if (gameState !== "playing" || isCorrect !== null) return;
 
-    if (activeTaskType === "complete") {
-      if (userAnswer.every((val) => val.length > 0)) {
-        const timer = setTimeout(() => {
-          handleTextCheck(userAnswer.join(""));
-        }, 0);
-        return () => clearTimeout(timer);
-      }
+    if (
+      activeTaskType === "complete" &&
+      Array.isArray(userAnswer) &&
+      userAnswer.length > 0 &&
+      userAnswer.every((val) => typeof val === "string" && val.length > 0)
+    ) {
+      const timer = setTimeout(() => {
+        handleTextCheck(userAnswer.join(""));
+      }, 60);
+      return () => clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userAnswer, activeTaskType, gameState]);
+  }, [userAnswer, activeTaskType, gameState, isCorrect]);
 
   const handleCheckAnswer = (isTimeout = false) => {
     if (gameState !== "playing") return;
@@ -1490,119 +1530,121 @@ export default function FlashcardPlayerPage() {
 
     if (
       !isTimeout &&
-      (activeTaskType === "fill" || activeTaskType === "complete")
+      (TYPING_TASK_TYPES.includes(activeTaskType) ||
+        activeTaskType === "complete")
     ) {
       const answerStr =
-        activeTaskType === "fill"
-          ? currentAnswer
-          : (currentAnswer || []).join("");
+        activeTaskType === "complete"
+          ? (currentAnswer || []).join("")
+          : currentAnswer || "";
       handleTextCheck(answerStr);
     } else {
       performCheck(currentAnswer, isTimeout);
     }
   };
 
+  // Main Playing Countdown Timer (pure effect, avoids StrictMode double side-effects)
   useEffect(() => {
-    let timer;
-    if (
-      gameState === "playing" &&
-      timeLeft > 0 &&
-      !showExitModal &&
-      !errorModal.show
-    ) {
-      timer = setInterval(() => {
-        setTimeLeft((prev) => {
-          if (prev <= 1) {
-            handleCheckAnswer(true); // Auto-check on timeout
-            return 0;
-          }
-          const next = prev - 1;
+    if (gameState !== "playing" || showExitModal || errorModal.show || showInvalidModal) return;
 
-          // Progressive Hint Logic
-          const card = set.cards[currentCardIdx];
-          const maxTime = card.timer || 15;
-          if (
-            next <= maxTime / 2 &&
-            (activeTaskType === "fill" || activeTaskType === "complete")
-          ) {
-            const word = card.word || "";
-            const halfTime = maxTime / 2;
-            const progress = halfTime - next;
-
-            if (progress < 2) {
-              setDynamicHint(`Bắt đầu bằng: ${word[0]?.toUpperCase()}`);
-            } else if (progress < 4) {
-              setDynamicHint(`Gồm ${word.length} chữ cái`);
-            } else {
-              // Reveal more characters as time runs out
-              const charsToReveal = Math.min(
-                word.length,
-                Math.floor((progress - 4) / 1.5) + 1,
-              );
-              setDynamicHint(`Gợi ý: ${word.substring(0, charsToReveal)}...`);
-            }
-          }
-
-          // Play dynamic tick beat if streak >= 5 to build high-energy tension!
-          if (streak >= 5) {
-            const currentCard = set.cards[currentCardIdx];
-            playTickSound(
-              next,
-              currentCard?.timer || 15,
-              set.settings?.sound_config,
-            );
-          }
-          return next;
-        });
-      }, 1000);
+    if (timeLeft <= 0) {
+      if (!timeoutHandledRef.current) {
+        timeoutHandledRef.current = true;
+        handleCheckAnswer(true);
+      }
+      return;
     }
-    return () => clearInterval(timer);
+
+    const timer = setTimeout(() => {
+      const next = timeLeft - 1;
+      setTimeLeft(next);
+
+      const card = set?.cards?.[currentCardIdx];
+      if (!card) return;
+      const maxTime = card.timer || 15;
+
+      if (
+        next <= maxTime / 2 &&
+        (TYPING_TASK_TYPES.includes(activeTaskType) ||
+          activeTaskType === "complete")
+      ) {
+        const word = card.word || "";
+        const halfTime = maxTime / 2;
+        const progress = halfTime - next;
+
+        if (word) {
+          if (progress < 2) {
+            setDynamicHint(`Bắt đầu bằng: ${word[0]?.toUpperCase()}`);
+          } else if (progress < 4) {
+            setDynamicHint(`Gồm ${word.length} chữ cái`);
+          } else {
+            const charsToReveal = Math.min(
+              word.length,
+              Math.floor((progress - 4) / 1.5) + 1,
+            );
+            setDynamicHint(`Gợi ý: ${word.substring(0, charsToReveal)}...`);
+          }
+        }
+      }
+
+      if (streak >= 5 && next > 0) {
+        playTickSound(next, maxTime, set.settings?.sound_config);
+      }
+    }, 1000);
+
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     gameState,
     timeLeft,
     streak,
     currentCardIdx,
+    activeTaskType,
     set,
     showExitModal,
+    showInvalidModal,
     errorModal.show,
   ]);
 
   const handleNext = () => {
+    if (gameState !== "feedback") return;
+
     if (currentCardIdx < (set?.cards?.length || 0) - 1) {
       setGameState("playing");
       initCard(currentCardIdx + 1);
     } else {
       setGameState("finished");
 
-      // Submit session completed to backend securely
       axiosInstance
         .post("/flashcards/session-completed", {
-          set_id: id,
+          set_id: set?.id || id,
           session_id: sessionId,
+          total_score: score || 0,
+          streak: maxStreak || streak || 0,
+          results: userResults.map((r) => ({
+            word: r.word,
+            is_correct: r.isCorrect,
+            task_type: r.taskType,
+          })),
         })
         .then(({ data }) => {
-          setSessionXpGained(data.xp_gained || 0);
-          setNewXpTotal(data.new_xp || 0);
           setUpdatedStreak(data.streak_days || 0);
 
           if (data.bonuses?.is_first_complete) {
             setTimeout(() => {
               addAchievementToast({
-                type: "bonus",
+                type: "milestone",
                 title: "Thử thách đầu tiên",
-                xp: data.bonuses.first_complete_xp,
-                bonusType: "init",
+                message: "Bạn đã hoàn thành phiên flashcard đầu tiên!",
               });
             }, 1000);
           }
           if (data.bonuses?.is_mastery_complete) {
             setTimeout(() => {
               addAchievementToast({
-                type: "bonus",
+                type: "mastered",
                 title: "Tuyệt đỉnh thông thạo",
-                xp: data.bonuses.mastery_complete_xp,
-                bonusType: "mastery",
+                message: "Bạn đã làm chủ toàn bộ từ vựng trong phiên!",
               });
             }, 2500);
           }
@@ -1611,13 +1653,20 @@ export default function FlashcardPlayerPage() {
           console.error("Failed to post session completion:", err);
         });
 
+      // Refresh daily usage state for non-extension sets so "Chơi lại" is accurate
+      if (!extSessionId && !(id && id.startsWith("ext_session_"))) {
+        axiosInstance
+          .get(`/flashcards/${id}/usage`)
+          .then(({ data }) => setUsage(data))
+          .catch(() => {});
+      }
+
       const isPerfect =
         userResults.length > 0 && userResults.every((res) => res.isCorrect);
       if (streak >= 5 || soundStreak >= 5) {
-        playFinisherSound(set.settings?.sound_config);
+        playFinisherSound(set?.settings?.sound_config);
       }
 
-      // Attempt to sync any offline/failed results at the end of the session
       try {
         const syncQueue = JSON.parse(
           localStorage.getItem("flashcard_sync_queue") || "[]",
@@ -1646,7 +1695,6 @@ export default function FlashcardPlayerPage() {
       }
 
       if (isPerfect) {
-        // Glorious multi-burst perfect score confetti!
         const duration = 3.5 * 1000;
         const animationEnd = Date.now() + duration;
         const defaults = {
@@ -1655,17 +1703,11 @@ export default function FlashcardPlayerPage() {
           ticks: 60,
           zIndex: 100,
         };
-
         const randomInRange = (min, max) => Math.random() * (max - min) + min;
-
         const interval = setInterval(function () {
-          const timeLeft = animationEnd - Date.now();
-
-          if (timeLeft <= 0) {
-            return clearInterval(interval);
-          }
-
-          const particleCount = 50 * (timeLeft / duration);
+          const remaining = animationEnd - Date.now();
+          if (remaining <= 0) return clearInterval(interval);
+          const particleCount = 50 * (remaining / duration);
           confetti({
             ...defaults,
             particleCount,
@@ -1687,24 +1729,21 @@ export default function FlashcardPlayerPage() {
     }
   };
 
-  // Auto-advance logic
+  // Auto-advance feedback
   useEffect(() => {
-    let timer;
-    if (gameState === "feedback") {
-      // Move fast (800ms) if correct, wait longer (2.5s) if wrong for review
-      const delay = isCorrect ? 800 : 2500;
-      timer = setTimeout(() => {
-        handleNext();
-      }, delay);
-    }
+    if (gameState !== "feedback") return;
+    const delay = isCorrect ? 800 : 2800;
+    const timer = setTimeout(() => {
+      handleNext();
+    }, delay);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gameState, isCorrect]);
 
   const handleChoiceToggle = (optText) => {
     if (gameState !== "playing") return;
-    const card = set.cards[currentCardIdx];
-    // Lấy task data đúng theo activeTaskType (choice, listen_choice, def_choice)
+    const card = set?.cards?.[currentCardIdx];
+    if (!card) return;
     const taskKey =
       activeTaskType === "listen_choice"
         ? "listen_choice"
@@ -1734,53 +1773,202 @@ export default function FlashcardPlayerPage() {
 
         if (attemptsLeft <= 1) {
           setAttemptsLeft(0);
-          performCheck(newWrong, false); // Fail
+          performCheck(newWrong, false);
         } else {
+          playWrongSound(set.settings?.sound_config);
           setAttemptsLeft((prev) => prev - 1);
         }
       }
     }
   };
 
+  // Achievement Toasts Stack (rendered globally across states)
+  const renderToasts = () => (
+    <div
+      className="fixed z-[80] pointer-events-none 
+      top-16 left-0 right-0 px-3 
+      grid grid-cols-1 justify-items-center
+      md:flex md:flex-col md:gap-2 md:items-end md:top-24 md:right-6 md:left-auto md:w-auto md:max-w-sm
+    "
+    >
+      {achievementToasts.map((toast) => (
+        <div
+          key={toast.id}
+          className={`pointer-events-auto col-start-1 row-start-1 bg-white/95 backdrop-blur-xl border-2 shadow-2xl flex items-center gap-3 md:gap-4 animate-in slide-in-from-top-4 md:slide-in-from-right-10 duration-500 overflow-hidden
+            ${
+              toast.type === "mastered"
+                ? "border-emerald-100"
+                : toast.type === "first_encounter"
+                  ? "border-indigo-100"
+                  : toast.type === "first_fill"
+                    ? "border-purple-100"
+                    : toast.type === "unlocked"
+                      ? "border-emerald-100"
+                      : "border-amber-100"
+            }
+            rounded-2xl md:rounded-3xl p-3 md:p-5 w-full max-w-[340px] md:max-w-sm
+          `}
+        >
+          <div
+            className={`shrink-0 flex items-center justify-center shadow-lg
+            ${
+              toast.type === "mastered"
+                ? "w-10 h-10 md:w-12 md:h-12 bg-emerald-50 text-emerald-500 rounded-xl md:rounded-2xl animate-bounce"
+                : toast.type === "first_encounter"
+                  ? "w-10 h-10 md:w-12 md:h-12 bg-indigo-50 text-indigo-500 rounded-xl md:rounded-2xl"
+                  : toast.type === "first_fill"
+                    ? "w-10 h-10 md:w-12 md:h-12 bg-purple-50 text-purple-500 rounded-xl md:rounded-2xl"
+                    : toast.type === "unlocked"
+                      ? "w-10 h-10 md:w-12 md:h-12 bg-emerald-50 text-emerald-500 rounded-xl md:rounded-2xl animate-pulse"
+                      : `w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl ${toast.bonusType === "mastery" ? "bg-amber-100 text-amber-600" : "bg-indigo-100 text-indigo-600"}`
+            }
+          `}
+          >
+            {toast.type === "bonus" ? (
+              toast.bonusType === "mastery" ? (
+                <Crown className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+              ) : (
+                <Trophy className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+              )
+            ) : toast.type === "mastered" || toast.type === "first_fill" ? (
+              <Award className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+            ) : (
+              <Sparkles className="w-5 h-5 md:w-6 md:h-6 fill-current" />
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <span
+              className={`text-[8px] md:text-[9px] font-black uppercase tracking-widest block mb-0.5
+              ${
+                toast.type === "mastered"
+                  ? "text-emerald-600"
+                  : toast.type === "first_encounter"
+                    ? "text-indigo-600"
+                    : toast.type === "first_fill"
+                      ? "text-purple-600"
+                      : toast.type === "unlocked"
+                        ? "text-emerald-600 animate-pulse"
+                        : "text-amber-600"
+              }
+            `}
+            >
+              {toast.type === "mastered"
+                ? "ĐÃ THÔNG THẠO!"
+                : toast.type === "unlocked"
+                  ? "MỞ KHÓA TỪ MỚI!"
+                  : toast.type === "info"
+                    ? "THÔNG BÁO"
+                    : toast.type === "milestone"
+                      ? "CỘT MỐC MỚI!"
+                      : "THÀNH TỰU!"}
+            </span>
+
+            <h4 className="text-sm md:text-base font-black text-slate-800 truncate leading-none mb-1">
+              {toast.title || toast.word || "Thành tựu đạt được"}
+            </h4>
+
+            <p
+              className="font-bold truncate leading-tight text-[10px] md:text-xs text-slate-500"
+            >
+              {toast.message
+                ? toast.message
+                : toast.type === "unlocked" || toast.type === "mastered"
+                  ? toast.meaning
+                  : toast.type === "first_encounter"
+                    ? `Từ vựng: ${toast.word}`
+                    : `Đã viết đúng: ${toast.word}`}
+            </p>
+          </div>
+
+          <button
+            onClick={() =>
+              setAchievementToasts((prev) =>
+                prev.filter((t) => t.id !== toast.id),
+              )
+            }
+            className="p-1.5 hover:bg-slate-100 rounded-full text-slate-400 hover:text-slate-600 transition-colors bg-transparent border-none shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+
+  // Error modal rendered globally so fetch failures also display properly
+  const renderErrorModal = () =>
+    errorModal.show && (
+      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 z-[90] animate-in fade-in duration-300">
+        <div className="max-w-md w-full bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
+          <div className="w-16 h-16 md:w-20 md:h-20 bg-amber-50 rounded-2xl md:rounded-3xl flex items-center justify-center text-amber-500 mx-auto mb-5 shadow-lg shadow-amber-100/50 -rotate-3">
+            <Zap className="w-8 h-8 md:w-10 md:h-10 fill-current animate-pulse" />
+          </div>
+          <h3 className="text-xl md:text-2xl font-black text-slate-800 mb-3">
+            Thông báo hệ thống
+          </h3>
+          <p className="text-slate-500 font-medium text-sm mb-7 leading-relaxed">
+            {errorModal.message}
+          </p>
+          <button
+            onClick={() => {
+              const back = errorModal.navigateBack;
+              setErrorModal({
+                show: false,
+                message: "",
+                navigateBack: false,
+              });
+              if (back) navigate("/flashcards");
+            }}
+            className="w-full py-3.5 md:py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl transition-all shadow-lg shadow-indigo-100 active:scale-95 text-xs uppercase tracking-wider"
+          >
+            {errorModal.navigateBack ? "Quay lại danh sách" : "Đã hiểu"}
+          </button>
+        </div>
+      </div>
+    );
+
   if (loading)
     return (
-      <div className="min-h-screen bg-white flex flex-col items-center justify-center">
-        <div className="w-16 h-16 border-4 border-indigo-100 border-t-indigo-600 rounded-full animate-spin mb-4" />
+      <div className="min-h-[100dvh] bg-white flex flex-col items-center justify-center p-6">
+        <div className="w-14 h-14 md:w-16 md:h-16 border-4 border-indigo-100 border-t-indigo-600 rounded-full animate-spin mb-4" />
         <p className="text-slate-400 font-bold animate-pulse">
           Đang chuẩn bị...
         </p>
+        {renderErrorModal()}
       </div>
     );
 
   if (!isAuthenticated && usage?.require_login) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-xl w-full bg-white rounded-[3rem] p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 overflow-hidden">
-          <div className="w-24 h-24 bg-amber-50 rounded-3xl flex items-center justify-center text-amber-500 mx-auto mb-8 shadow-xl shadow-amber-100 rotate-3">
-            <Zap className="w-12 h-12 fill-current animate-pulse" />
+      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-xl w-full bg-white rounded-[2rem] md:rounded-[3rem] p-6 sm:p-10 md:p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 overflow-hidden">
+          <div className="w-20 h-20 md:w-24 md:h-24 bg-amber-50 rounded-3xl flex items-center justify-center text-amber-500 mx-auto mb-6 md:mb-8 shadow-xl shadow-amber-100 rotate-3">
+            <Zap className="w-10 h-10 md:w-12 md:h-12 fill-current animate-pulse" />
           </div>
-          <h2 className="text-4xl font-black text-slate-800 mb-4">
+          <h2 className="text-2xl md:text-4xl font-black text-slate-800 mb-3 md:mb-4">
             Yêu cầu đăng nhập
           </h2>
-          <p className="text-slate-500 font-medium mb-10 leading-relaxed">
+          <p className="text-sm md:text-base text-slate-500 font-medium mb-8 md:mb-10 leading-relaxed">
             Bộ Flashcard này có giới hạn lượt chơi hàng ngày. Vui lòng đăng nhập
             để tham gia thử thách này!
           </p>
-          <div className="flex gap-4">
+          <div className="flex flex-col sm:flex-row gap-3 md:gap-4">
             <button
               onClick={() => navigate("/flashcards")}
-              className="flex-1 py-5 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-[1.5rem] transition-all active:scale-95"
+              className="flex-1 py-4 md:py-5 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl md:rounded-[1.5rem] transition-all active:scale-95"
             >
               Thoát
             </button>
             <button
               onClick={() => navigate(`/login?redirect=/flashcards/play/${id}`)}
-              className="flex-1 py-5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-[1.5rem] transition-all shadow-lg shadow-indigo-100 active:scale-95"
+              className="flex-1 py-4 md:py-5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl md:rounded-[1.5rem] transition-all shadow-lg shadow-indigo-100 active:scale-95"
             >
               Đăng nhập
             </button>
           </div>
         </div>
+        {renderErrorModal()}
       </div>
     );
   }
@@ -1790,18 +1978,16 @@ export default function FlashcardPlayerPage() {
     return (
       <div
         onClick={() => canSkipFastCard && handleNextFastCard()}
-        className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 relative overflow-hidden select-none cursor-pointer"
+        className="min-h-[100dvh] bg-slate-50 flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden select-none cursor-pointer"
       >
-        {/* Dynamic Glowing Background Orbs */}
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-500/5 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-500/5 rounded-full blur-3xl animate-pulse" />
+        <div className="absolute top-1/4 left-1/4 w-72 md:w-96 h-72 md:h-96 bg-indigo-500/5 rounded-full blur-3xl animate-pulse" />
+        <div className="absolute bottom-1/4 right-1/4 w-72 md:w-96 h-72 md:h-96 bg-purple-500/5 rounded-full blur-3xl animate-pulse" />
 
         <div
           onClick={(e) => e.stopPropagation()}
-          className="max-w-2xl w-full space-y-8 z-10 animate-in fade-in zoom-in-95 duration-500"
+          className="max-w-2xl w-full space-y-5 md:space-y-8 z-10 animate-in fade-in zoom-in-95 duration-500"
         >
-          {/* Header */}
-          <div className="text-center space-y-3">
+          <div className="text-center space-y-2 md:space-y-3">
             <div className="inline-flex items-center gap-2 px-3 md:px-4 py-1 md:py-1.5 bg-indigo-50 border border-indigo-100 rounded-full text-indigo-600 text-[10px] md:text-xs font-black uppercase tracking-widest animate-pulse">
               <Sparkles className="w-3 h-3 md:w-3.5 md:h-3.5 text-indigo-500" />
               Fast Card: Khởi Động
@@ -1815,44 +2001,54 @@ export default function FlashcardPlayerPage() {
             </p>
           </div>
 
-          {/* Main Flashcard Card */}
           <div
             onClick={() => canSkipFastCard && handleNextFastCard()}
-            className="bg-white rounded-[3rem] p-10 md:p-16 border border-slate-200 shadow-2xl shadow-indigo-500/5 transition-all duration-300 relative group flex flex-col items-center justify-center text-center space-y-8 min-h-[350px] hover:border-indigo-300 hover:shadow-indigo-500/10"
+            className="bg-white rounded-[2rem] md:rounded-[3rem] p-6 sm:p-10 md:p-16 border border-slate-200 shadow-2xl shadow-indigo-500/5 transition-all duration-300 relative group flex flex-col items-center justify-center text-center space-y-6 md:space-y-8 min-h-[270px] sm:min-h-[340px] hover:border-indigo-300 hover:shadow-indigo-500/10"
           >
-            {/* Word Index Indicator */}
-            <div className="absolute top-8 left-8 text-xs font-black text-slate-400 uppercase tracking-widest">
-              Từ {currentFastCardIdx + 1} / {fastCards.length}
+            <div className="w-full flex items-center justify-between md:block">
+              <div className="md:absolute top-8 left-8 text-xs font-black text-slate-400 uppercase tracking-widest">
+                Từ {currentFastCardIdx + 1} / {fastCards.length}
+              </div>
+
+              <div className="md:absolute top-8 right-8 flex items-center gap-1.5 px-3 py-1 bg-indigo-50 border border-indigo-100 rounded-full text-[11px] font-black text-indigo-600 uppercase tracking-widest">
+                <Clock className="w-3.5 h-3.5 text-indigo-500 animate-pulse" />
+                {fastCardTimeLeft}s
+              </div>
             </div>
 
-            {/* Timer circle/pill */}
-            <div className="absolute top-8 right-8 flex items-center gap-1.5 px-3.5 py-1 bg-indigo-50 border border-indigo-100 rounded-full text-[11px] font-black text-indigo-600 uppercase tracking-widest">
-              <Clock className="w-3.5 h-3.5 text-indigo-500 animate-pulse" />
-              {fastCardTimeLeft}s
-            </div>
+            <div className="space-y-3 md:space-y-4 w-full">
+              <div className="flex items-center justify-center gap-3">
+                <h1 className="text-3xl sm:text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 tracking-tight leading-tight break-words group-hover:scale-105 transition-transform duration-500">
+                  {currentFastCard?.word}
+                </h1>
+              </div>
 
-            {/* Word Content */}
-            <div className="space-y-4 w-full">
-              <h1 className="text-4xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 tracking-tight leading-none group-hover:scale-105 transition-transform duration-500">
-                {currentFastCard?.word}
-              </h1>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  playCardAudio(currentFastCard);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 rounded-xl text-indigo-600 text-xs font-bold transition-all active:scale-95"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                Nghe phát âm
+              </button>
 
-              <div className="h-px bg-slate-100 max-w-[100px] md:max-w-[150px] mx-auto my-4 md:my-6" />
+              <div className="h-px bg-slate-100 max-w-[100px] md:max-w-[150px] mx-auto my-3 md:my-6" />
 
-              <p className="text-xl md:text-3xl font-bold text-slate-600">
+              <p className="text-lg sm:text-2xl md:text-3xl font-bold text-slate-600">
                 {currentFastCard?.meaning}
               </p>
             </div>
 
-            {/* Touch Instruction */}
-            <div className="text-[10px] font-black text-indigo-500/80 uppercase tracking-widest animate-pulse pt-4">
+            <div className="text-[10px] font-black text-indigo-500/80 uppercase tracking-widest animate-pulse pt-2">
               {canSkipFastCard
                 ? "Chạm hoặc nhấn phím bất kì để tiếp tục"
                 : `Vui lòng đợi ${skipCountdown} giây...`}
             </div>
           </div>
 
-          {/* Progress Bar & Actions */}
           <div className="space-y-4">
             <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
               <div
@@ -1861,21 +2057,21 @@ export default function FlashcardPlayerPage() {
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3 items-center justify-between text-slate-400 text-xs font-bold px-2">
+            <div className="flex flex-col sm:flex-row gap-3 items-center justify-between text-slate-400 text-xs font-bold px-1">
               <span className="order-2 sm:order-1">
                 Tự động chuyển sau {fastCardTimeLeft}s
               </span>
               <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-6 w-full sm:w-auto">
                 <button
                   onClick={handleSkipAllFastCards}
-                  className="flex items-center gap-1.5 text-slate-500 hover:text-indigo-600 transition-colors bg-transparent border-none font-black uppercase tracking-wider cursor-pointer"
+                  className="flex items-center gap-1.5 py-2 text-slate-500 hover:text-indigo-600 transition-colors bg-transparent border-none font-black uppercase tracking-wider cursor-pointer"
                 >
                   <SkipForward className="w-3.5 h-3.5" /> Bỏ qua tất cả
                 </button>
                 <button
                   onClick={() => canSkipFastCard && handleNextFastCard()}
                   disabled={!canSkipFastCard}
-                  className={`flex items-center gap-1 transition-colors bg-transparent border-none font-black uppercase tracking-wider ${
+                  className={`flex items-center gap-1 py-2 transition-colors bg-transparent border-none font-black uppercase tracking-wider ${
                     canSkipFastCard
                       ? "text-indigo-600 hover:text-indigo-700 cursor-pointer"
                       : "text-slate-300 cursor-not-allowed"
@@ -1893,53 +2089,55 @@ export default function FlashcardPlayerPage() {
             </div>
           </div>
         </div>
+        {renderErrorModal()}
       </div>
     );
   }
 
   if (gameState === "start")
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-xl w-full bg-white rounded-[3rem] p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 overflow-hidden relative">
-          {/* Back button */}
-          <button
-            onClick={() => navigate("/flashcards")}
-            className="absolute top-6 left-6 flex items-center gap-2 text-slate-400 hover:text-slate-700 transition-colors font-bold text-sm"
-          >
-            <ArrowRight className="w-4 h-4 rotate-180" />
-            Quay lại
-          </button>
-
-          <div className="w-24 h-24 bg-indigo-600 rounded-3xl flex items-center justify-center text-white mx-auto mb-8 shadow-xl shadow-indigo-200 rotate-3">
-            <Brain className="w-12 h-12" />
+      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-xl w-full bg-white rounded-[2rem] md:rounded-[3rem] p-6 sm:p-10 md:p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 overflow-hidden relative">
+          <div className="flex items-center justify-start mb-4 sm:mb-0 sm:absolute sm:top-6 sm:left-6">
+            <button
+              onClick={() => navigate("/flashcards")}
+              className="flex items-center gap-2 text-slate-400 hover:text-slate-700 transition-colors font-bold text-sm py-1"
+            >
+              <ArrowRight className="w-4 h-4 rotate-180" />
+              Quay lại
+            </button>
           </div>
-          <h2 className="text-4xl font-black text-slate-800 mb-4">
-            {set.title}
+
+          <div className="w-20 h-20 md:w-24 md:h-24 bg-indigo-600 rounded-3xl flex items-center justify-center text-white mx-auto mb-6 md:mb-8 shadow-xl shadow-indigo-200 rotate-3">
+            <Brain className="w-10 h-10 md:w-12 md:h-12" />
+          </div>
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-800 mb-3 md:mb-4 leading-tight">
+            {set?.title}
           </h2>
-          <p className="text-slate-500 font-medium mb-10 leading-relaxed">
-            {set.description || "Sẵn sàng kiểm tra kiến thức của bạn!"}
+          <p className="text-sm md:text-base text-slate-500 font-medium mb-8 md:mb-10 leading-relaxed">
+            {set?.description || "Sẵn sàng kiểm tra kiến thức của bạn!"}
           </p>
 
-          <div className="grid grid-cols-2 gap-4 mb-10">
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+          <div className="grid grid-cols-2 gap-3 md:gap-4 mb-8 md:mb-10">
+            <div className="bg-slate-50 p-3.5 md:p-4 rounded-2xl border border-slate-100">
               <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
                 Thẻ mỗi phiên
               </div>
-              <div className="text-2xl font-black text-slate-800">
-                {set.settings?.total_cards || set?.cards?.length || 0}
+              <div className="text-xl md:text-2xl font-black text-slate-800">
+                {set?.settings?.total_cards || set?.cards?.length || 0}
               </div>
             </div>
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+            <div className="bg-slate-50 p-3.5 md:p-4 rounded-2xl border border-slate-100">
               <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
                 Lượt hôm nay
               </div>
               <div
-                className={`text-2xl font-black ${usage?.can_play ? "text-slate-800" : "text-rose-500"} flex items-center justify-center gap-1`}
+                className={`text-xl md:text-2xl font-black ${usage?.can_play ? "text-slate-800" : "text-rose-500"} flex items-center justify-center gap-1`}
               >
                 {usage ? (
                   usage.daily_limit === 0 ||
                   usage.remaining_attempts > 10000 ? (
-                    <span className="text-3xl leading-none">∞</span>
+                    <span className="text-2xl md:text-3xl leading-none">∞</span>
                   ) : (
                     `${usage.daily_limit - usage.remaining_attempts}/${usage.daily_limit}`
                   )
@@ -1950,9 +2148,8 @@ export default function FlashcardPlayerPage() {
             </div>
           </div>
 
-          {/* Special Event status highlights */}
           {usage?.event_status === "upcoming" && (
-            <div className="bg-amber-50 p-6 rounded-3xl border border-amber-200 mb-6 text-center animate-pulse">
+            <div className="bg-amber-50 p-5 md:p-6 rounded-3xl border border-amber-200 mb-6 text-center animate-pulse">
               <span className="text-[10px] font-black uppercase tracking-widest bg-amber-200/50 text-amber-800 px-3 py-1 rounded-full border border-amber-300">
                 SỰ KIỆN SẮP DIỄN RA
               </span>
@@ -1968,7 +2165,7 @@ export default function FlashcardPlayerPage() {
           )}
 
           {usage?.event_status === "ended" && (
-            <div className="bg-rose-50 p-6 rounded-3xl border border-rose-200 mb-6 text-center">
+            <div className="bg-rose-50 p-5 md:p-6 rounded-3xl border border-rose-200 mb-6 text-center">
               <span className="text-[10px] font-black uppercase tracking-widest bg-rose-200/50 text-rose-800 px-3 py-1 rounded-full border border-rose-300">
                 SỰ KIỆN ĐÃ KẾT THÚC
               </span>
@@ -1984,7 +2181,7 @@ export default function FlashcardPlayerPage() {
           )}
 
           {usage?.event_status === "active" && (
-            <div className="bg-gradient-to-r from-purple-500 via-indigo-500 to-blue-600 text-white p-6 rounded-3xl mb-6 shadow-lg relative overflow-hidden text-center group">
+            <div className="bg-gradient-to-r from-purple-500 via-indigo-500 to-blue-600 text-white p-5 md:p-6 rounded-3xl mb-6 shadow-lg relative overflow-hidden text-center group">
               <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full blur-xl -mr-6 -mt-6" />
               <span className="text-[9px] font-black uppercase tracking-widest bg-white/20 text-white px-3 py-1 rounded-full border border-white/10">
                 SỰ KIỆN ĐANG DIỄN RA
@@ -1996,15 +2193,15 @@ export default function FlashcardPlayerPage() {
             </div>
           )}
 
-          <div className="space-y-6">
+          <div className="space-y-5">
             <button
-              onClick={startChallenge}
+              onClick={() => startChallenge(false)}
               disabled={
                 !usage?.can_play ||
                 usage?.event_status === "upcoming" ||
                 usage?.event_status === "ended"
               }
-              className={`w-full py-5 font-black rounded-[1.5rem] transition-all flex items-center justify-center gap-3 ${
+              className={`w-full py-4 md:py-5 font-black rounded-2xl md:rounded-[1.5rem] transition-all flex items-center justify-center gap-3 ${
                 usage?.can_play &&
                 usage?.event_status !== "upcoming" &&
                 usage?.event_status !== "ended"
@@ -2014,33 +2211,33 @@ export default function FlashcardPlayerPage() {
             >
               {usage?.event_status === "upcoming" ? (
                 <>
-                  <Clock className="w-6 h-6 animate-pulse" />
+                  <Clock className="w-5 h-5 md:w-6 md:h-6 animate-pulse" />
                   CHƯA MỞ
                 </>
               ) : usage?.event_status === "ended" ? (
                 <>
-                  <X className="w-6 h-6" />
+                  <X className="w-5 h-5 md:w-6 md:h-6" />
                   ĐÃ KẾT THÚC
                 </>
               ) : usage?.can_play ? (
                 <>
-                  <Zap className="w-6 h-6 fill-current" />
+                  <Zap className="w-5 h-5 md:w-6 md:h-6 fill-current" />
                   BẮT ĐẦU
                 </>
               ) : (
                 <>
-                  <Clock className="w-6 h-6" />
+                  <Clock className="w-5 h-5 md:w-6 md:h-6" />
                   ĐÃ HẾT LƯỢT
                 </>
               )}
             </button>
 
             {!usage?.can_play && usage && !usage.event_status && (
-              <div className="bg-rose-50 p-6 rounded-2xl border border-rose-100 animate-pulse">
-                <p className="text-rose-600 font-black text-sm mb-1 uppercase tracking-widest">
+              <div className="bg-rose-50 p-5 rounded-2xl border border-rose-100 animate-pulse">
+                <p className="text-rose-600 font-black text-xs md:text-sm mb-1 uppercase tracking-widest">
                   Làm mới sau
                 </p>
-                <p className="text-3xl font-black text-rose-700 tabular-nums">
+                <p className="text-2xl md:text-3xl font-black text-rose-700 tabular-nums">
                   {countdown}
                 </p>
               </div>
@@ -2049,226 +2246,520 @@ export default function FlashcardPlayerPage() {
             {usage?.can_play &&
               usage?.daily_limit > 0 &&
               usage?.remaining_attempts <= 10000 && (
-                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
+                <p className="text-[11px] md:text-xs font-bold text-slate-400 uppercase tracking-widest">
                   Làm mới lúc {usage.reset_time || "7:00"} sáng mỗi ngày (Giờ
                   VN)
                 </p>
               )}
           </div>
         </div>
+
+        {/* All-Mastered Celebration Modal */}
+        {showMasteredModal && (
+          <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 z-50 animate-in fade-in duration-300">
+            <div className="max-w-md w-full bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border border-amber-100 text-center animate-in zoom-in-95 duration-300">
+              <div
+                className="w-20 h-20 md:w-24 md:h-24 rounded-3xl flex items-center justify-center mx-auto mb-5 md:mb-6 shadow-xl shadow-amber-200/50 rotate-3"
+                style={{
+                  background: "linear-gradient(135deg, #fbbf24, #f59e0b)",
+                }}
+              >
+                <Crown className="w-10 h-10 md:w-12 md:h-12 text-white drop-shadow" />
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 rounded-full text-amber-700 text-[0.65rem] font-black uppercase tracking-widest mb-4">
+                <Sparkles className="w-3 h-3" />
+                Tinh thông hoàn toàn
+              </div>
+              <h3 className="text-xl md:text-2xl font-black text-slate-800 mb-3">
+                Bạn đã thông thạo bộ thẻ này!
+              </h3>
+              <p className="text-slate-500 font-medium text-sm mb-7 leading-relaxed">
+                Bạn đã học thuộc tất cả các từ trong bộ flashcard này. Bạn có
+                muốn ôn lại lần nữa để củng cố thêm không?
+              </p>
+              <div className="flex gap-3 md:gap-4">
+                <button
+                  onClick={() => {
+                    setShowMasteredModal(false);
+                    navigate("/flashcards");
+                  }}
+                  className="flex-1 py-3.5 md:py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-wider"
+                >
+                  Quay lại
+                </button>
+                <button
+                  onClick={() => {
+                    setShowMasteredModal(false);
+                    startChallenge(true);
+                  }}
+                  className="flex-1 py-3.5 md:py-4 text-white font-black rounded-2xl transition-all shadow-lg active:scale-95 text-xs uppercase tracking-wider"
+                  style={{
+                    background: "linear-gradient(135deg, #f59e0b, #d97706)",
+                  }}
+                >
+                  Ôn lại
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Anonymous Play Word Limit Reached Modal */}
+        {showLimitModal && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 z-50 animate-in fade-in duration-300">
+            <div className="max-w-md w-full bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
+              <div className="w-16 h-16 md:w-20 md:h-20 bg-indigo-50 rounded-3xl flex items-center justify-center text-indigo-600 mx-auto mb-5 shadow-lg shadow-indigo-100/50 rotate-3">
+                <Brain className="w-8 h-8 md:w-10 md:h-10 animate-pulse" />
+              </div>
+              <h3 className="text-xl md:text-2xl font-black text-slate-800 mb-3">
+                Đạt giới hạn nháp
+              </h3>
+              <p className="text-slate-500 font-medium text-sm mb-7 leading-relaxed">
+                Bạn đã ôn tập nháp 100 từ ở chế độ khách. Vui lòng đăng nhập để
+                lưu trữ thông tin học tập lâu dài và mở khóa không giới hạn từ
+                vựng, hoặc xóa nháp để tiếp tục!
+              </p>
+              <div className="flex flex-col gap-3">
+                <button
+                  onClick={() => {
+                    setShowLimitModal(false);
+                    navigate(`/login?redirect=/flashcards/play/${id}`);
+                  }}
+                  className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl transition-all shadow-lg shadow-indigo-100 active:scale-95 text-xs uppercase tracking-widest cursor-pointer"
+                >
+                  Đăng nhập ngay
+                </button>
+                <button
+                  onClick={() => {
+                    try {
+                      localStorage.removeItem("anonymous_played_words");
+                    } catch (e) {
+                      console.error(e);
+                    }
+                    setShowLimitModal(false);
+                  }}
+                  className="w-full py-4 border-2 border-slate-200 hover:border-rose-100 hover:text-rose-600 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-widest bg-white cursor-pointer"
+                >
+                  Xóa lịch sử nháp
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {renderErrorModal()}
       </div>
     );
 
-  if (gameState === "finished")
+  if (gameState === "finished") {
+    const isPerfectScore =
+      userResults.length > 0 && userResults.every((res) => res.isCorrect);
+    const totalCards = userResults.length || set?.cards?.length || 0;
+    const correctCount = userResults.filter((r) => r.isCorrect).length;
+    const accuracyRate =
+      totalCards > 0 ? Math.round((correctCount / totalCards) * 100) : 0;
+    const canReplay =
+      usage === null ||
+      (usage.can_play &&
+        usage.event_status !== "upcoming" &&
+        usage.event_status !== "ended");
+
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center p-6 py-12">
+      <div className="min-h-[100dvh] bg-slate-50 flex flex-col items-center p-4 sm:p-6 py-8 md:py-12">
+        {renderToasts()}
+        {renderErrorModal()}
+
         {/* Summary Card */}
-        <div className="max-w-2xl w-full bg-white rounded-[2.5rem] md:rounded-[3rem] p-6 md:p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 mb-8 md:mb-12 overflow-hidden">
-          <div className="w-16 h-16 md:w-24 md:h-24 bg-amber-400 rounded-full flex items-center justify-center text-white mx-auto mb-4 md:mb-8 shadow-xl shadow-amber-100">
-            <Trophy className="w-8 h-8 md:w-12 md:h-12" />
-          </div>
-          <h2 className="text-3xl md:text-5xl font-black text-slate-800 mb-2">
-            Hoàn thành!
+        <div className="max-w-2xl w-full bg-white rounded-[2rem] md:rounded-[3rem] p-6 sm:p-8 md:p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 mb-6 md:mb-10 overflow-hidden">
+          {isPerfectScore ? (
+            <div className="w-20 h-20 md:w-24 md:h-24 bg-gradient-to-tr from-amber-400 via-yellow-400 to-amber-500 rounded-full flex items-center justify-center text-white mx-auto mb-4 md:mb-6 shadow-xl shadow-amber-200">
+              <Crown className="w-10 h-10 md:w-12 md:h-12 fill-current text-amber-950" />
+            </div>
+          ) : (
+            <div className="w-16 h-16 md:w-24 md:h-24 bg-indigo-500 rounded-full flex items-center justify-center text-white mx-auto mb-4 md:mb-6 shadow-xl shadow-indigo-200">
+              <Trophy className="w-8 h-8 md:w-12 md:h-12" />
+            </div>
+          )}
+
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-black text-slate-800 mb-2">
+            {isPerfectScore ? "Tuyệt đối 100%!" : "Hoàn thành!"}
           </h2>
-          <p className="text-[10px] md:text-xs text-slate-400 font-bold uppercase tracking-widest mb-6 md:mb-10">
-            Bạn đã vượt qua thử thách này
+          <p className="text-[10px] md:text-xs text-slate-400 font-bold uppercase tracking-widest mb-5 md:mb-8">
+            {isPerfectScore
+              ? "Không một lỗi sai nào!"
+              : "Bạn đã vượt qua thử thách này"}
           </p>
 
-          <div className="bg-indigo-600 rounded-[2rem] md:rounded-[2.5rem] p-6 md:p-10 mb-6 md:mb-10 text-white relative overflow-hidden">
+          <div className="bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-[1.5rem] md:rounded-[2.5rem] p-6 md:p-10 mb-5 md:mb-8 text-white relative overflow-hidden shadow-xl shadow-indigo-600/20">
             <div className="relative z-10">
-              <div className="text-[10px] md:text-sm font-black uppercase tracking-[0.2em] mb-1 md:mb-2 opacity-70">
-                Tổng điểm
+              <div className="text-[10px] md:text-sm font-black uppercase tracking-[0.2em] mb-1 md:mb-2 text-indigo-200">
+                Số câu trả lời đúng
               </div>
               <div className="text-5xl md:text-7xl font-black mb-1 md:mb-2 tabular-nums">
-                {score}
+                {correctCount}
+                <span className="text-2xl md:text-4xl font-bold text-indigo-300">
+                  /{totalCards}
+                </span>
               </div>
               <div className="flex items-center justify-center gap-1.5 md:gap-2 text-indigo-200 font-bold text-xs md:text-base">
-                <Star className="w-3 h-3 md:w-4 md:h-4 fill-current" />
-                Thành tích xuất sắc!
+                <CheckCircle2 className="w-4 h-4 md:w-5 md:h-5 text-emerald-300" />
+                <span>
+                  {accuracyRate}% chính xác • {isPerfectScore ? "Thành tựu Hoàn Hảo! 👑" : "Rất nỗ lực!"}
+                </span>
               </div>
             </div>
             <Sparkles className="absolute top-4 right-4 w-8 h-8 md:w-12 md:h-12 text-white/10" />
             <div className="absolute -bottom-10 -left-10 w-32 h-32 md:w-40 md:h-40 bg-white/10 rounded-full blur-3xl" />
           </div>
 
-          {/* Gamified Session Rewards */}
-          {(sessionXpGained !== null || updatedStreak !== null) && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-10 animate-in slide-in-from-bottom-4 duration-500">
-              <div className="bg-gradient-to-tr from-indigo-500 to-indigo-700 text-white rounded-3xl p-6 shadow-lg relative overflow-hidden flex flex-col items-center justify-center">
-                <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full blur-lg" />
-                <Trophy className="w-6 h-6 text-amber-300 mb-1.5" />
-                <span className="text-[9px] font-black uppercase tracking-wider text-indigo-200">
-                  KINH NGHIỆM
-                </span>
-                <h4 className="text-2xl font-black mt-1 m-0">
-                  +{sessionXpGained || 0} XP
-                </h4>
-                {newXpTotal !== null && (
-                  <span className="text-[10px] text-indigo-200 font-bold mt-1">
-                    Tổng: {newXpTotal} XP
-                  </span>
-                )}
-              </div>
-              <div className="bg-gradient-to-tr from-orange-500 to-amber-500 text-white rounded-3xl p-6 shadow-lg relative overflow-hidden flex flex-col items-center justify-center">
-                <div className="absolute top-0 right-0 w-16 h-16 bg-white/10 rounded-full blur-lg" />
-                <Flame className="w-6 h-6 text-white fill-white mb-1.5 animate-bounce" />
-                <span className="text-[9px] font-black uppercase tracking-wider text-orange-100">
-                  CHUỖI LIÊN TỤC
-                </span>
-                <h4 className="text-2xl font-black mt-1 m-0">
-                  {updatedStreak || 0} ngày
-                </h4>
-                <span className="text-[10px] text-orange-100 font-bold mt-1">
-                  Giữ lửa học tập!
-                </span>
-              </div>
+          {/* Thành tựu đạt được trong phiên */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3 mb-6 md:mb-8 animate-in slide-in-from-bottom-4 duration-500">
+            {/* Chuỗi cao nhất */}
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center">
+              <Zap className="w-5 h-5 text-amber-500 fill-amber-500 mb-1" />
+              <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-slate-400">
+                Chuỗi cao nhất
+              </span>
+              <span className="text-base sm:text-lg font-black text-slate-800 mt-0.5">
+                {maxStreak > 0 ? `${maxStreak}x liên tiếp` : "1x"}
+              </span>
             </div>
-          )}
+
+            {/* Thành tựu hoàn hảo */}
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center">
+              {isPerfectScore ? (
+                <Crown className="w-5 h-5 text-amber-500 fill-amber-500 mb-1 animate-bounce" />
+              ) : (
+                <Star className="w-5 h-5 text-indigo-500 fill-indigo-500 mb-1" />
+              )}
+              <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-slate-400">
+                Thành tựu
+              </span>
+              <span className="text-base sm:text-lg font-black text-slate-800 mt-0.5 truncate max-w-full">
+                {isPerfectScore ? "Hoàn hảo 100%" : `${accuracyRate}% đúng`}
+              </span>
+            </div>
+
+            {/* Từ vựng đã ôn */}
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center">
+              <Brain className="w-5 h-5 text-indigo-500 mb-1" />
+              <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-slate-400">
+                Từ đã ôn tập
+              </span>
+              <span className="text-base sm:text-lg font-black text-slate-800 mt-0.5">
+                {totalCards} từ
+              </span>
+            </div>
+
+            {/* Chuỗi ngày học liên tục */}
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center">
+              <Flame className="w-5 h-5 text-orange-500 fill-orange-500 mb-1" />
+              <span className="text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-slate-400">
+                Ngày liên tiếp
+              </span>
+              <span className="text-base sm:text-lg font-black text-slate-800 mt-0.5">
+                {updatedStreak || 1} ngày
+              </span>
+            </div>
+          </div>
 
           <div className="flex gap-3 md:gap-4">
             <button
               onClick={() => navigate("/flashcards")}
-              className="flex-1 py-3 md:py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-xl md:rounded-2xl transition-all text-sm md:text-base"
+              className="flex-1 py-3.5 md:py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-xl md:rounded-2xl transition-all text-xs sm:text-sm md:text-base active:scale-95"
             >
               DANH SÁCH
             </button>
             <button
+              disabled={!canReplay}
               onClick={() => {
                 setScore(0);
                 setUserResults([]);
                 setSessionXpGained(null);
                 setNewXpTotal(null);
                 setUpdatedStreak(null);
-                startChallenge();
+                startChallenge(false);
               }}
-              className="flex-1 py-3 md:py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl md:rounded-2xl transition-all shadow-lg shadow-indigo-100 flex items-center justify-center gap-2 text-sm md:text-base"
+              className={`flex-1 py-3.5 md:py-4 font-black rounded-xl md:rounded-2xl transition-all flex items-center justify-center gap-2 text-xs sm:text-sm md:text-base ${
+                canReplay
+                  ? "bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-100 active:scale-95"
+                  : "bg-slate-200 text-slate-400 cursor-not-allowed"
+              }`}
             >
               <RotateCcw className="w-4 h-4 md:w-5 md:h-5" />
-              CHƠI LẠI
+              {canReplay ? "CHƠI LẠI" : "HẾT LƯỢT"}
             </button>
           </div>
         </div>
 
         {/* Automatic Session Review Section */}
-        <div className="max-w-2xl w-full space-y-6">
-          <div className="flex items-center gap-3 mb-6 px-4">
-            <History className="w-6 h-6 text-indigo-600" />
-            <h3 className="text-2xl font-black text-slate-800">
-              Xem lại kết quả
-            </h3>
+        <div className="max-w-2xl w-full space-y-4 md:space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <div className="flex items-center gap-2.5">
+              <History className="w-5 h-5 md:w-6 md:h-6 text-indigo-600" />
+              <h3 className="text-lg md:text-2xl font-black text-slate-800">
+                Xem lại kết quả
+              </h3>
+            </div>
+
+            {userResults.length > 0 && (
+              <div className="flex bg-white border border-slate-200 rounded-xl p-1 shadow-sm">
+                <button
+                  onClick={() => setShowReview(false)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
+                    !showReview
+                      ? "bg-indigo-600 text-white"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  Theo từ vựng
+                </button>
+                <button
+                  onClick={() => setShowReview(true)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${
+                    showReview
+                      ? "bg-indigo-600 text-white"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  Chi tiết câu
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="space-y-4">
-            {(() => {
-              // Group results by word to show per-word stats
-              const wordStats = userResults.reduce((acc, res) => {
-                const w = res.word;
-                if (!acc[w]) {
-                  acc[w] = {
-                    word: w,
-                    meaning: res.meaning,
-                    correct: 0,
-                    wrong: 0,
-                    proficiency: res.current_proficiency,
-                    results: [],
-                  };
+          {!showReview ? (
+            <div className="space-y-3 md:space-y-4">
+              {(() => {
+                const wordStats = userResults.reduce((acc, res) => {
+                  const w = res.word;
+                  if (!acc[w]) {
+                    acc[w] = {
+                      word: w,
+                      meaning: res.meaning,
+                      card: res.card,
+                      correct: 0,
+                      wrong: 0,
+                      proficiency: res.current_proficiency,
+                      results: [],
+                    };
+                  }
+                  if (res.isCorrect) acc[w].correct++;
+                  else acc[w].wrong++;
+                  if (res.current_proficiency !== undefined) {
+                    acc[w].proficiency = res.current_proficiency;
+                  }
+                  acc[w].results.push(res);
+                  return acc;
+                }, {});
+
+                const statsArray = Object.values(wordStats);
+
+                if (statsArray.length === 0) {
+                  return (
+                    <div className="text-center py-10 text-slate-400 font-bold italic">
+                      Không có kết quả nào được ghi lại trong phiên này.
+                    </div>
+                  );
                 }
-                if (res.isCorrect) acc[w].correct++;
-                else acc[w].wrong++;
-                acc[w].proficiency = res.current_proficiency; // Latest proficiency
-                acc[w].results.push(res);
-                return acc;
-              }, {});
 
-              const statsArray = Object.values(wordStats);
+                return statsArray.map((stat, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-4 sm:p-6 rounded-2xl md:rounded-3xl border-2 bg-white shadow-sm transition-all ${stat.wrong === 0 ? "border-emerald-100" : stat.correct === 0 ? "border-rose-100" : "border-amber-100"}`}
+                  >
+                    <div className="flex items-start justify-between gap-3 mb-3 md:mb-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">
+                            Từ vựng
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => playCardAudio(stat.card)}
+                            className="p-1 rounded-lg hover:bg-indigo-50 text-indigo-600 active:scale-95 transition-all"
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <h4 className="text-lg md:text-xl font-black text-slate-800 leading-tight break-words flex items-center gap-1.5 flex-wrap">
+                          <span>{stat.word}</span>
+                          {(stat.card?.is_validated || stat.card?.validation_status === "verified") && (
+                            <CheckCircle2
+                              className="w-4 h-4 text-emerald-500 shrink-0 inline-block"
+                              title="Từ đã xác thực"
+                            />
+                          )}
+                        </h4>
+                        <p className="text-xs md:text-sm font-bold text-slate-500 mt-0.5">
+                          {stat.meaning}
+                        </p>
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            disabled={stat.is_invalidated}
+                            onClick={() => handleMarkInvalidReview(stat.word, stat.card?.sense_id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg text-[10px] font-bold border border-amber-200 transition-all active:scale-95 disabled:opacity-40"
+                            title="Báo lỗi từ không hợp lệ"
+                          >
+                            <AlertTriangle className="w-3 h-3 text-amber-600" />
+                            <span>{stat.is_invalidated ? "Đã loại bỏ" : "Báo lỗi"}</span>
+                          </button>
+                        </div>
+                      </div>
 
-              if (statsArray.length === 0) {
-                return (
-                  <div className="text-center py-10 text-slate-400 font-bold italic">
-                    Không có kết quả nào được ghi lại trong phiên này.
+                      <div className="flex gap-1.5 md:gap-2 shrink-0">
+                        <div className="flex flex-col items-center px-2.5 md:px-3 py-1 bg-emerald-50 rounded-xl border border-emerald-100">
+                          <span className="text-[8px] font-black text-emerald-600 uppercase">
+                            Đúng
+                          </span>
+                          <span className="text-xs md:text-sm font-black text-emerald-700">
+                            {stat.correct}
+                          </span>
+                        </div>
+                        <div className="flex flex-col items-center px-2.5 md:px-3 py-1 bg-rose-50 rounded-xl border border-rose-100">
+                          <span className="text-[8px] font-black text-rose-600 uppercase">
+                            Sai
+                          </span>
+                          <span className="text-xs md:text-sm font-black text-rose-700">
+                            {stat.wrong}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {stat.proficiency !== undefined &&
+                      stat.proficiency !== null && (
+                        <div className="pt-3 border-t border-slate-50">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                              Độ thông thạo
+                            </span>
+                            <span className="text-xs font-black text-indigo-600">
+                              {stat.proficiency}
+                            </span>
+                          </div>
+                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-indigo-400 to-indigo-600 transition-all duration-1000"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, ((stat.proficiency + 10) / 30) * 100))}%`,
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
                   </div>
-                );
-              }
-
-              return statsArray.map((stat, idx) => (
+                ));
+              })()}
+            </div>
+          ) : (
+            <div className="space-y-3 md:space-y-4">
+              {userResults.map((res, idx) => (
                 <div
                   key={idx}
-                  className={`p-6 rounded-3xl border-2 bg-white shadow-sm transition-all hover:scale-[1.01] ${stat.wrong === 0 ? "border-emerald-100" : stat.correct === 0 ? "border-rose-100" : "border-amber-100"}`}
+                  className={`p-4 sm:p-6 rounded-2xl md:rounded-3xl border-2 bg-white shadow-sm ${
+                    res.isCorrect ? "border-emerald-100" : "border-rose-100"
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-4 mb-4">
-                    <div className="flex-1">
+                  <div className="flex items-start justify-between gap-3 mb-3">
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">
-                          Từ vựng
+                        <span className="px-2 py-0.5 bg-slate-100 text-slate-500 rounded text-[9px] font-black uppercase">
+                          #{idx + 1} • {res.taskType}
                         </span>
-                        <Volume2
-                          className="w-3.5 h-3.5 cursor-pointer text-indigo-600 hover:scale-110 active:scale-95 transition-all"
-                          onClick={() => speakWord(stat.word)}
-                        />
+                        <button
+                          type="button"
+                          onClick={() => playCardAudio(res.card)}
+                          className="p-1 rounded-lg hover:bg-indigo-50 text-indigo-500 active:scale-95 transition-all"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <h4 className="text-xl font-black text-slate-800 leading-tight">
-                        {stat.word}
+                      <h4 className="text-base md:text-lg font-black text-slate-800 leading-tight break-words">
+                        {res.card.word}{" "}
+                        <span className="text-slate-400 font-semibold text-sm">
+                          — {res.card.meaning}
+                        </span>
                       </h4>
-                      <p className="text-sm font-bold text-slate-500">
-                        {stat.meaning}
-                      </p>
                     </div>
-
-                    <div className="flex gap-2">
-                      <div className="flex flex-col items-center px-3 py-1 bg-emerald-50 rounded-xl border border-emerald-100">
-                        <span className="text-[8px] font-black text-emerald-600 uppercase">
-                          Đúng
-                        </span>
-                        <span className="text-sm font-black text-emerald-700">
-                          {stat.correct}
-                        </span>
-                      </div>
-                      <div className="flex flex-col items-center px-3 py-1 bg-rose-50 rounded-xl border border-rose-100">
-                        <span className="text-[8px] font-black text-rose-600 uppercase">
-                          Sai
-                        </span>
-                        <span className="text-sm font-black text-rose-700">
-                          {stat.wrong}
-                        </span>
-                      </div>
+                    <div
+                      className={`shrink-0 w-7 h-7 md:w-8 md:h-8 rounded-full flex items-center justify-center ${
+                        res.isCorrect
+                          ? "bg-emerald-500 text-white"
+                          : "bg-rose-500 text-white"
+                      }`}
+                    >
+                      {res.isCorrect ? (
+                        <Check className="w-4 h-4 md:w-5 md:h-5" />
+                      ) : (
+                        <X className="w-4 h-4 md:w-5 md:h-5" />
+                      )}
                     </div>
                   </div>
-
-                  <div className="pt-4 border-t border-slate-50">
-                    <div className="flex items-center justify-between mb-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+                    <div>
                       <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                        Độ thông thạo
+                        Câu trả lời của bạn
                       </span>
-                      <span className="text-xs font-black text-indigo-600">
-                        {stat.proficiency}
-                      </span>
+                      <p
+                        className={`text-sm md:text-base font-black mt-0.5 break-words ${
+                          res.isCorrect ? "text-emerald-600" : "text-rose-600"
+                        }`}
+                      >
+                        {res.userAnswer || (
+                          <span className="italic opacity-50">Hết giờ</span>
+                        )}
+                      </p>
                     </div>
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-indigo-400 to-indigo-600 transition-all duration-1000"
-                        style={{
-                          width: `${Math.max(0, Math.min(100, ((stat.proficiency + 10) / 30) * 100))}%`,
-                        }}
-                      />
+                    <div>
+                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                        Đáp án đúng
+                      </span>
+                      <p className="text-sm md:text-base font-black text-slate-800 mt-0.5 break-words">
+                        {res.targetAnswer}
+                      </p>
                     </div>
                   </div>
                 </div>
-              ));
-            })()}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
+  }
 
   const card = set?.cards?.[currentCardIdx];
 
-  // Ưu tiên câu hỏi do backend sinh sẵn (question_text) — backend quyết định dạng & câu hỏi
-  // Fallback về logic frontend (backward compat với manual cards không có question_text)
+  if (!card && (gameState === "playing" || gameState === "feedback")) {
+    return (
+      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-center">
+          <div className="w-20 h-20 bg-rose-100 rounded-3xl flex items-center justify-center text-rose-500 mx-auto mb-6">
+            <AlertCircle className="w-10 h-10" />
+          </div>
+          <h2 className="text-2xl font-black text-slate-800 mb-2">
+            Không tìm thấy thẻ
+          </h2>
+          <p className="text-slate-500 font-medium mb-8">
+            Dữ liệu thẻ vựng không hợp lệ hoặc bộ thẻ đang trống.
+          </p>
+          <button
+            onClick={() => navigate("/flashcards")}
+            className="px-8 py-4 bg-indigo-600 text-white font-black rounded-2xl shadow-lg hover:bg-indigo-700 transition-all font-sans"
+          >
+            QUAY LẠI
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const wordLower = (card?.word || "").toLowerCase().trim();
   const meaningLower = (card?.meaning || "").toLowerCase().trim();
 
   const getBackendFallbackQuestion = () => {
-    // Câu hỏi do frontend tự sinh (cho cards cũ/thủ công)
     const customQuestion = card?.question?.trim();
     const customQuestionLower = (customQuestion || "").toLowerCase();
     const hasCustomQuestion =
@@ -2308,7 +2799,6 @@ export default function FlashcardPlayerPage() {
     return `Hoàn thành từ có nghĩa là: "${card?.meaning || "..."}"`;
   };
 
-  // Backend question_text là nguồn chính xác khi task type khớp; nếu là dạng viết/hoàn thành mà chưa có nghĩa thì dùng fallback có kèm nghĩa
   const isWriteOrComplete =
     activeTaskType === "complete" ||
     activeTaskType === "fill" ||
@@ -2324,44 +2814,53 @@ export default function FlashcardPlayerPage() {
     (!isWriteOrComplete || hasMeaningInQuestion)
       ? card.question_text.trim()
       : getBackendFallbackQuestion();
-  if (!card && (gameState === "playing" || gameState === "feedback")) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center">
-          <div className="w-20 h-20 bg-rose-100 rounded-3xl flex items-center justify-center text-rose-500 mx-auto mb-6">
-            <AlertCircle className="w-10 h-10" />
-          </div>
-          <h2 className="text-2xl font-black text-slate-800 mb-2">
-            Không tìm thấy thẻ
-          </h2>
-          <p className="text-slate-500 font-medium mb-8">
-            Dữ liệu thẻ vựng không hợp lệ hoặc bộ thẻ đang trống.
-          </p>
-          <button
-            onClick={() => navigate("/flashcards")}
-            className="px-8 py-4 bg-indigo-600 text-white font-black rounded-2xl shadow-lg hover:bg-indigo-700 transition-all font-sans"
-          >
-            QUAY LẠI
-          </button>
-        </div>
-      </div>
-    );
-  }
+
+  const feedbackTargetAnswer =
+    userResults[userResults.length - 1]?.targetAnswer ||
+    (() => {
+      if (activeTaskType === "choice" || activeTaskType === "listen_choice")
+        return (
+          (cardOptions.length > 0
+            ? cardOptions
+            : card.tasks?.[activeTaskType]?.options ||
+              card.tasks?.choice?.options
+          )?.find((o) => o.is_correct)?.text || card.meaning
+        );
+      if (activeTaskType === "def_choice")
+        return (
+          (cardOptions.length > 0
+            ? cardOptions
+            : card.tasks?.def_choice?.options
+          )?.find((o) => o.is_correct)?.text || card.word
+        );
+      if (
+        activeTaskType === "fill" ||
+        activeTaskType === "listen_write" ||
+        activeTaskType === "def_write"
+      )
+        return card.tasks?.[activeTaskType]?.answers?.[0] || card.word;
+      if (activeTaskType === "complete")
+        return (
+          card.tasks?.complete?.patterns?.[activePatternIdx]?.blanks?.join(
+            "",
+          ) || card.word
+        );
+      if (activeTaskType === "context_def_en")
+        return card.definition_en || card.meaning;
+      return card.meaning || card.word;
+    })();
 
   return (
-    <div className="min-h-screen max-h-screen overflow-hidden bg-slate-50 flex flex-col font-sans selection:bg-indigo-100 italic-none">
-      {/* Screen Border Flashing Overlay for high streaks (x5+) - Blended & Soft Vignette */}
+    <div className="min-h-[100dvh] md:h-[100dvh] md:overflow-hidden bg-slate-50 flex flex-col font-sans selection:bg-indigo-100">
+      {/* Screen Border Flashing Overlay for high streaks (x5+) */}
       {gameState === "playing" &&
         streak >= 5 &&
         (() => {
           const initialTimer = card?.timer || 15;
-          const ratio = timeLeft / initialTimer; // 1.0 down to 0.0
-          // Dynamic pulse duration: at 100% time: 1.4s, at 50% time: 0.7s, at 10% time: 0.2s (faster and faster!)
+          const ratio = timeLeft / initialTimer;
           const pulseDuration = Math.max(0.18, ratio * 1.4);
-          // Vignette blur and spread depth: bleeds extremely deep and soft into the screen!
-          const blurDepth = Math.round(90 + (1 - ratio) * 110); // 90px to 200px blur!
-          const spreadDepth = Math.round(25 + (1 - ratio) * 35); // 25px to 60px spread!
-          // Dynamic color transition from Indigo to hazard Red
+          const blurDepth = Math.round(90 + (1 - ratio) * 110);
+          const spreadDepth = Math.round(25 + (1 - ratio) * 35);
           const redVal = Math.round(99 + (1 - ratio) * 140);
           const greenVal = Math.round(102 - (1 - ratio) * 50);
           const blueVal = Math.round(241 - (1 - ratio) * 190);
@@ -2389,30 +2888,32 @@ export default function FlashcardPlayerPage() {
             </>
           );
         })()}
+
       {/* HUD Header */}
-      <div className="bg-white px-4 md:px-8 py-3 md:py-5 border-b border-slate-200 flex items-center justify-between z-10 transition-all">
-        <div className="flex items-center gap-4 md:gap-10">
+      <div className="sticky top-0 bg-white/95 backdrop-blur-md px-3 sm:px-5 md:px-8 py-2.5 md:py-4 border-b border-slate-200 flex items-center justify-between gap-2 z-20 transition-all">
+        <div className="flex items-center gap-2.5 sm:gap-4 md:gap-8 min-w-0">
           <button
             onClick={() => setShowExitModal(true)}
-            className="text-slate-300 hover:text-slate-600 transition-colors"
+            aria-label="Thoát"
+            className="p-1 -ml-1 text-slate-400 hover:text-slate-700 transition-colors shrink-0"
           >
-            <X className="w-6 h-6 md:w-8 md:h-8" />
+            <X className="w-6 h-6 md:w-7 md:h-7" />
           </button>
-          <div className="flex flex-col">
-            <span className="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest">
+          <div className="flex flex-col shrink-0">
+            <span className="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-0.5">
               Tiến trình
             </span>
-            <div className="flex items-center gap-1 md:gap-2">
-              <span className="text-sm md:text-lg font-black text-slate-800">
+            <div className="flex items-baseline gap-1">
+              <span className="text-sm md:text-lg font-black text-slate-800 tabular-nums">
                 {currentCardIdx + 1}
               </span>
-              <span className="text-slate-300 font-bold">/</span>
-              <span className="text-slate-300 md:text-slate-400 font-bold text-xs md:text-base">
+              <span className="text-slate-300 font-bold text-xs">/</span>
+              <span className="text-slate-400 font-bold text-xs md:text-base tabular-nums">
                 {set?.cards?.length || 0}
               </span>
             </div>
           </div>
-          <div className="w-24 md:w-48 h-1.5 md:h-2 bg-slate-100 rounded-full overflow-hidden hidden sm:block">
+          <div className="w-16 sm:w-28 md:w-48 h-1.5 md:h-2 bg-slate-100 rounded-full overflow-hidden hidden xs:block sm:block">
             <div
               className="h-full bg-indigo-600 transition-all duration-500"
               style={{
@@ -2422,7 +2923,7 @@ export default function FlashcardPlayerPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4 md:gap-8">
+        <div className="flex items-center gap-2 sm:gap-4 md:gap-6 shrink-0">
           {hasSpeechSupport && (
             <button
               onClick={toggleAudioMode}
@@ -2450,20 +2951,20 @@ export default function FlashcardPlayerPage() {
 
           {streak > 0 && (
             <div
-              className={`flex items-center gap-1 md:gap-2 px-2 md:px-4 py-1 md:py-2 rounded-xl md:rounded-2xl shadow-lg transition-all duration-300 scale-100 animate-in zoom-in-95 ${
+              className={`flex items-center gap-1 md:gap-2 px-2 sm:px-3 py-1 md:py-1.5 rounded-xl md:rounded-2xl shadow-md transition-all duration-300 animate-in zoom-in-95 ${
                 streak >= 5
                   ? "bg-gradient-to-r from-indigo-500 via-purple-500 to-rose-500 text-white shadow-purple-500/30 animate-pulse border border-white/20"
-                  : "bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-rose-500/20 animate-bounce duration-[1500ms]"
+                  : "bg-gradient-to-r from-amber-500 to-rose-500 text-white shadow-rose-500/20"
               }`}
             >
               <Zap
-                className={`${streak >= 5 ? "w-3 h-3 md:w-5 md:h-5 animate-spin" : "w-3 h-3 md:w-5 md:h-5 animate-pulse"} fill-current text-white`}
+                className={`${streak >= 5 ? "w-3 h-3 md:w-4 md:h-4 animate-spin" : "w-3 h-3 md:w-4 md:h-4 animate-pulse"} fill-current text-white`}
               />
               <div className="flex flex-col">
-                <span className="text-[6px] md:text-[8px] font-black uppercase tracking-[0.15em] leading-none">
+                <span className="text-[6px] md:text-[8px] font-black uppercase tracking-[0.12em] leading-none hidden sm:block">
                   {streak >= 5 ? "GODLIKE" : "STREAK"}
                 </span>
-                <span className="text-[10px] md:text-sm font-black leading-none mt-0.5 tabular-nums">
+                <span className="text-[11px] md:text-sm font-black leading-none tabular-nums">
                   {streak}x
                 </span>
               </div>
@@ -2471,100 +2972,123 @@ export default function FlashcardPlayerPage() {
           )}
 
           <div className="flex flex-col items-end">
-            <span className="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Điểm
+            <span className="text-[8px] md:text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-0.5">
+              Đúng
             </span>
-            <div className="flex items-center gap-1 text-indigo-600">
-              <Trophy className="w-3.5 h-3.5 md:w-5 md:h-5 fill-current" />
-              <span className="text-sm md:text-xl font-black tabular-nums">
-                {score}
+            <div className="flex items-center gap-1 text-emerald-600">
+              <CheckCircle2 className="w-3.5 h-3.5 md:w-5 md:h-5" />
+              <span className="text-sm md:text-xl font-black tabular-nums leading-none">
+                {userResults.filter((r) => r.isCorrect).length}
               </span>
             </div>
           </div>
+
           <div
-            className={`flex flex-col items-center w-14 md:w-20 py-0.5 md:py-1 rounded-xl md:rounded-2xl border-2 transition-colors ${timeLeft < 5 ? "bg-rose-50 border-rose-200 text-rose-500" : "bg-slate-50 border-slate-100 text-slate-700"}`}
+            className={`flex flex-col items-center w-12 sm:w-14 md:w-20 py-1 rounded-xl md:rounded-2xl border-2 transition-colors ${timeLeft < 5 ? "bg-rose-50 border-rose-200 text-rose-500" : "bg-slate-50 border-slate-100 text-slate-700"}`}
           >
             <Clock
-              className={`w-3.5 h-3.5 md:w-5 md:h-5 ${timeLeft < 5 ? "animate-[heartbeat_0.6s_infinite] text-rose-600" : ""}`}
+              className={`w-3 h-3 md:w-4 md:h-4 ${timeLeft < 5 ? "animate-[heartbeat_0.6s_infinite] text-rose-600" : ""}`}
             />
-
-            <span className="text-xs md:text-lg font-black tabular-nums">
+            <span className="text-xs md:text-base font-black tabular-nums leading-tight">
               {timeLeft}s
             </span>
           </div>
         </div>
       </div>
 
+      {/* Mobile Slim Progress Bar */}
+      <div className="w-full h-1 bg-slate-200 sm:hidden">
+        <div
+          className="h-full bg-indigo-600 transition-all duration-500"
+          style={{
+            width: `${((currentCardIdx + 1) / Math.max(1, set?.cards?.length || 0)) * 100}%`,
+          }}
+        />
+      </div>
+
       {/* Main Arena */}
-      <div className="flex-1 overflow-y-auto flex flex-col items-center py-4 md:py-12 px-4 md:px-6 relative">
-        <div className="max-w-3xl w-full flex flex-col h-full">
+      <div className="flex-1 overflow-y-auto flex flex-col items-center py-4 sm:py-6 md:py-10 px-3 sm:px-5 md:px-6 relative">
+        <div className="max-w-3xl w-full flex flex-col my-auto">
           {/* Card Frame */}
-          <div className="bg-white rounded-[2rem] md:rounded-[3.5rem] p-5 md:p-12 shadow-2xl shadow-indigo-500/5 border border-slate-200 relative animate-in fade-in zoom-in-95 duration-500 mb-4 md:mb-8 overflow-hidden flex flex-col">
-            {/* Difficulty Badge — Absolute on Desktop, Relative on Mobile */}
-            <div className="md:absolute top-8 right-8 flex items-center justify-center md:justify-start gap-2 mb-4 md:mb-0 w-fit mx-auto md:mx-0">
+          <div className="bg-white rounded-[1.75rem] md:rounded-[3rem] p-4 sm:p-6 md:p-10 shadow-xl shadow-indigo-500/5 border border-slate-200 relative animate-in fade-in zoom-in-95 duration-500 overflow-hidden flex flex-col">
+            {/* Top-right: Difficulty + Audio Mode (gọn, không lẫn trạng thái) */}
+            <div className="md:absolute top-6 right-7 flex items-center justify-center md:justify-end gap-2 mb-3 md:mb-0">
               {isAudioMode && (
-                <div className="flex items-center gap-1 px-3 py-1 bg-purple-50 text-purple-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-purple-100 animate-in zoom-in-95">
+                <div className="flex items-center gap-1 px-2.5 py-1 bg-purple-50 text-purple-600 rounded-full text-[10px] font-black uppercase tracking-widest border border-purple-100 animate-in zoom-in-95">
                   <Volume2 className="w-3 h-3 animate-pulse" />
-                  AUDIO MODE
+                  AUDIO
                 </div>
               )}
-              <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 md:bg-slate-50/50 rounded-full text-[10px] font-black text-slate-400 uppercase tracking-widest border border-slate-100 md:border-slate-100/50">
-                <AlertCircle className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 rounded-full text-[10px] font-black text-slate-400 uppercase tracking-widest border border-slate-100">
+                <AlertCircle className="w-3 h-3 md:w-3.5 md:h-3.5" />
                 {card?.difficulty || "Medium"}
               </div>
             </div>
 
             {/* Content */}
-            <div className="space-y-6 md:space-y-12">
-              <div className="text-center space-y-2 md:space-y-4">
-                <p className="text-indigo-600 font-black text-[10px] md:text-sm uppercase tracking-[0.3em] opacity-60">
+            <div className="space-y-5 md:space-y-9">
+              <div className="text-center space-y-2 md:space-y-3">
+                <p className="text-indigo-600 font-black text-[10px] md:text-xs uppercase tracking-[0.25em] opacity-60">
                   Challenge #{currentCardIdx + 1}
                 </p>
-                <h3 className="text-2xl md:text-4xl font-black text-slate-800 leading-tight">
+                <h3 className="text-xl sm:text-2xl md:text-3xl font-black text-slate-800 leading-snug break-words px-1">
                   {isAudioMode && !wordRevealed && gameState !== "feedback" ? (
-                    <span className="flex items-center justify-center gap-2 text-indigo-600">
-                      <Volume2 className="w-6 h-6 animate-pulse" />
-                      {activeTaskType === "choice"
-                        ? "Nghe từ và chọn nghĩa đúng"
-                        : "Nghe từ và điền từ tiếng Anh"}
+                    <span className="inline-flex items-center justify-center gap-2 text-indigo-600">
+                      <Volume2 className="w-5 h-5 md:w-6 md:h-6 animate-pulse shrink-0" />
+                      <span>
+                        {activeTaskType === "choice"
+                          ? "Nghe từ và chọn nghĩa đúng"
+                          : "Nghe từ và điền từ tiếng Anh"}
+                      </span>
                     </span>
                   ) : (
-                    taskQuestion
+                    <span className="inline-flex items-center justify-center gap-2 flex-wrap">
+                      <span>{taskQuestion}</span>
+                      {(card?.is_validated || card?.validation_status === "verified") && (
+                        <CheckCircle2
+                          className="w-4 h-4 md:w-5 md:h-5 text-emerald-500 shrink-0 inline-block align-middle"
+                          title="Từ đã xác thực"
+                        />
+                      )}
+                    </span>
                   )}
                 </h3>
 
                 {activeTaskType === "choice" && card?.context?.trim() && (
-                  <blockquote className="mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-5 py-4 text-left text-base font-semibold leading-relaxed text-slate-700">
-                    {card.context}
+                  <blockquote className="mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 md:px-5 md:py-4 text-left text-sm md:text-base font-semibold leading-relaxed text-slate-700">
+                    {isAudioMode && !wordRevealed && gameState !== "feedback"
+                      ? maskWordInContext(card.context, card.word)
+                      : card.context}
                   </blockquote>
                 )}
 
                 {isAudioMode && (
-                  <p className="text-xs font-semibold text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-4 py-1.5 w-fit mx-auto animate-in fade-in">
+                  <p className="text-[11px] md:text-xs font-semibold text-slate-500 bg-slate-50 border border-slate-100 rounded-xl px-3.5 py-1.5 w-fit mx-auto animate-in fade-in">
                     Nghe phát âm và trả lời theo yêu cầu ở trên.
                   </p>
                 )}
 
                 {/* Hint của câu nếu có */}
                 {card?.hint && (
-                  <div className="flex justify-center pt-2">
+                  <div className="flex justify-center pt-1">
                     {showHint ? (
-                      <div className="px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center gap-3 animate-in fade-in slide-in-from-bottom-2 duration-500 max-w-sm">
+                      <div className="px-4 py-2 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-2 duration-300 max-w-md text-left">
                         <HelpCircle className="w-4 h-4 text-indigo-400 shrink-0" />
-                        <span className="text-sm font-bold text-slate-700 leading-tight">
+                        <span className="text-xs md:text-sm font-bold text-slate-700 leading-snug">
                           {card.hint}
                         </span>
                       </div>
                     ) : (
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setShowHint(true);
                         }}
-                        className="group flex items-center gap-2 px-3 py-1.5 bg-slate-50 hover:bg-white border border-slate-100 hover:border-indigo-200 rounded-xl transition-all duration-300"
+                        className="group flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-white border border-slate-200 hover:border-indigo-200 rounded-xl transition-all duration-300"
                       >
-                        <HelpCircle className="w-3.5 h-3.5 text-slate-300 group-hover:text-indigo-400 transition-colors" />
-                        <span className="text-[10px] font-black text-slate-400 group-hover:text-indigo-600 uppercase tracking-widest">
+                        <HelpCircle className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500 transition-colors" />
+                        <span className="text-[10px] font-black text-slate-500 group-hover:text-indigo-600 uppercase tracking-widest">
                           Cần gợi ý
                         </span>
                       </button>
@@ -2573,11 +3097,13 @@ export default function FlashcardPlayerPage() {
                 )}
 
                 {isAudioMode && gameState === "playing" && (
-                  <div className="flex justify-center gap-3 pt-2">
+                  <div className="flex flex-wrap justify-center gap-2.5 pt-1">
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        speakWord(card?.word);
+                        getAudioContext();
+                        playCardAudio(card);
                       }}
                       className="flex items-center gap-2 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl text-indigo-600 font-bold transition-all shadow-sm active:scale-95 text-xs md:text-sm"
                     >
@@ -2587,6 +3113,7 @@ export default function FlashcardPlayerPage() {
 
                     {!wordRevealed && (
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setWordRevealed(true);
@@ -2601,16 +3128,16 @@ export default function FlashcardPlayerPage() {
               </div>
 
               {/* Interaction Layer */}
-              <div className="space-y-6 relative">
-                {/* Choice Interaction — dùng cardOptions (dynamic pool, thay đổi mỗi lần) */}
+              <div className="space-y-5 relative">
+                {/* Choice Interaction */}
                 {activeTaskType === "choice" && (
-                  <div className="space-y-4">
-                    <div className="flex items-center justify-between px-4">
+                  <div className="space-y-3 md:space-y-4">
+                    <div className="flex items-center justify-between px-1 sm:px-2">
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                          Progress
+                          Tiến độ
                         </span>
-                        <span className="text-sm font-black text-indigo-600">
+                        <span className="text-xs md:text-sm font-black text-indigo-600">
                           {correctSelected.length} /{" "}
                           {(cardOptions || []).filter((o) => o.is_correct)
                             .length || 1}
@@ -2618,16 +3145,16 @@ export default function FlashcardPlayerPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                          Attempts Left
+                          Còn lại
                         </span>
                         <span
-                          className={`text-sm font-black ${attemptsLeft === 1 ? "text-rose-500 animate-pulse" : "text-slate-600"}`}
+                          className={`text-xs md:text-sm font-black ${attemptsLeft === 1 ? "text-rose-500 animate-pulse" : "text-slate-600"}`}
                         >
-                          {attemptsLeft}
+                          {attemptsLeft} lượt
                         </span>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                       {(cardOptions.length > 0
                         ? cardOptions
                         : card.tasks?.choice?.options || []
@@ -2646,22 +3173,22 @@ export default function FlashcardPlayerPage() {
                               isCorrectFound
                             }
                             onClick={() => handleChoiceToggle(opt.text)}
-                            className={`group p-6 rounded-[1.5rem] border-2 transition-all text-left relative active:scale-98 ${
+                            className={`group p-4 sm:p-5 md:p-6 min-h-[56px] rounded-2xl md:rounded-[1.5rem] border-2 transition-all text-left relative active:scale-[0.98] pr-11 ${
                               isCorrectFound
                                 ? "bg-emerald-50 border-emerald-500 text-emerald-700"
                                 : isWrong
                                   ? "bg-rose-50 border-rose-200 text-rose-300 cursor-not-allowed"
-                                  : "bg-white border-slate-200 hover:border-indigo-300 text-slate-600"
+                                  : "bg-white border-slate-200 hover:border-indigo-300 text-slate-700"
                             }`}
                           >
-                            <span className="text-lg font-bold">
+                            <span className="text-base md:text-lg font-bold leading-snug block">
                               {opt.text}
                             </span>
                             {isCorrectFound && (
-                              <CheckCircle2 className="absolute top-4 right-4 w-5 h-5 text-emerald-500" />
+                              <CheckCircle2 className="absolute top-1/2 -translate-y-1/2 right-4 w-5 h-5 text-emerald-500" />
                             )}
                             {isWrong && (
-                              <X className="absolute top-4 right-4 w-5 h-5 text-rose-300" />
+                              <X className="absolute top-1/2 -translate-y-1/2 right-4 w-5 h-5 text-rose-300" />
                             )}
                           </button>
                         );
@@ -2670,14 +3197,13 @@ export default function FlashcardPlayerPage() {
                   </div>
                 )}
 
-                {/* Fill-in Interaction - Standard Style */}
+                {/* Fill-in Interaction */}
                 {activeTaskType === "fill" && (
                   <div
                     key={`${currentCardIdx}-fill`}
-                    className="relative flex flex-col items-center gap-4 md:gap-6"
+                    className="relative flex flex-col items-center gap-3 md:gap-5"
                   >
-                    <div className="w-full flex items-center justify-between mb-2">
-                      {/* Meaning & Dynamic Hint on the left */}
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         {card?.meaning && (
                           <div className="flex items-center gap-1.5 px-3 py-1 bg-indigo-50 rounded-full border border-indigo-100">
@@ -2699,21 +3225,22 @@ export default function FlashcardPlayerPage() {
                         )}
                       </div>
 
-                      {/* Tries counter on the right */}
-                      <div className="flex items-center gap-2 px-3 py-1 bg-slate-50/50 rounded-full border border-slate-100">
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 rounded-full border border-slate-100 ml-auto">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                          SỐ LẦN THỬ
+                          LẦN THỬ
                         </span>
-                        <span className="text-sm font-black text-slate-600">
+                        <span className="text-xs md:text-sm font-black text-slate-600">
                           {attemptsLeft}
                         </span>
                       </div>
                     </div>
 
                     <input
+                      id="fill-input"
                       autoFocus
                       disabled={gameState === "feedback"}
                       type="text"
+                      enterKeyHint="done"
                       autoComplete="off"
                       autoCorrect="off"
                       autoCapitalize="off"
@@ -2721,16 +3248,16 @@ export default function FlashcardPlayerPage() {
                       placeholder={
                         isAudioMode
                           ? "Nhập từ bạn vừa nghe..."
-                          : "Dịch tại đây..."
+                          : "Nhập đáp án tại đây..."
                       }
-                      className={`w-full p-4 md:p-8 bg-slate-50 rounded-2xl md:rounded-[2rem] text-xl md:text-4xl font-black text-center outline-none border-2 transition-all ${
+                      className={`w-full p-4 sm:p-5 md:p-7 bg-slate-50 rounded-2xl md:rounded-[2rem] text-xl sm:text-2xl md:text-4xl font-black text-center outline-none border-2 transition-all ${
                         gameState === "feedback"
                           ? isCorrect
                             ? "border-emerald-500 bg-emerald-50 text-emerald-700"
                             : "border-rose-500 bg-rose-50 text-rose-700"
                           : isCorrect === false
-                            ? "border-rose-500 bg-rose-50 animate-shake"
-                            : "border-transparent focus:border-indigo-600 focus:bg-white text-slate-800"
+                            ? "border-rose-500 bg-rose-50 animate-pulse"
+                            : "border-slate-200 focus:border-indigo-600 focus:bg-white text-slate-800"
                       }`}
                       value={userAnswer || ""}
                       onChange={(e) => setUserAnswer(e.target.value)}
@@ -2741,17 +3268,16 @@ export default function FlashcardPlayerPage() {
                   </div>
                 )}
 
-                {/* Completion Interaction - OTP Style */}
+                {/* Completion Interaction - Responsive OTP Style */}
                 {activeTaskType === "complete" && (
                   <div
                     key={`${currentCardIdx}-complete`}
-                    className="relative flex flex-col items-center gap-4 md:gap-6"
+                    className="relative flex flex-col items-center gap-3 md:gap-5"
                   >
-                    <div className="w-full flex items-center justify-between mb-2">
-                      {/* Meaning & Dynamic Hint on the left */}
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         {card?.meaning && (
-                          <div className="flex items-center gap-1.5 px-3.5 py-1 bg-indigo-50 rounded-full border border-indigo-100">
+                          <div className="flex items-center gap-1.5 px-3 py-1 bg-indigo-50 rounded-full border border-indigo-100">
                             <span className="text-[10px] font-black text-indigo-500 uppercase tracking-widest">
                               Nghĩa:
                             </span>
@@ -2770,37 +3296,33 @@ export default function FlashcardPlayerPage() {
                         )}
                       </div>
 
-                      {/* Tries counter on the right */}
-                      <div className="flex items-center gap-2 px-3 py-1 bg-slate-50/50 rounded-full border border-slate-100">
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 rounded-full border border-slate-100 ml-auto">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                          SỐ LẦN THỬ
+                          LẦN THỬ
                         </span>
-                        <span className="text-sm font-black text-slate-600">
+                        <span className="text-xs md:text-sm font-black text-slate-600">
                           {attemptsLeft}
                         </span>
                       </div>
                     </div>
 
-                    <div className="w-full overflow-x-auto pb-2 -mx-2 px-2">
-                      <div className="flex flex-nowrap items-center justify-start md:justify-center gap-x-2 md:gap-x-3 text-2xl md:text-3xl font-black tracking-normal text-slate-300 min-w-max mx-auto">
+                    <div className="w-full overflow-x-auto py-1">
+                      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-3 md:gap-x-4 text-xl md:text-3xl font-black text-slate-300 mx-auto">
                         {(() => {
                           const pattern =
-                            card.tasks.complete?.patterns?.[activePatternIdx];
+                            card.tasks?.complete?.patterns?.[activePatternIdx];
                           if (!pattern?.display_text) return null;
 
-                          // Split on spaces so each "word" is a non-breaking unit
                           const wordSegments = pattern.display_text.split(" ");
                           const globalTotalBlanks = (
                             pattern.display_text.match(/_/g) || []
                           ).length;
-                          let globalBlankIdx = 0; // running index across ALL blanks
-                          let charBoxIdx = 0; // running index of input boxes
+                          let globalBlankIdx = 0;
+                          let charBoxIdx = 0;
 
                           return wordSegments.map((segment, segIdx) => {
-                            // Each segment may contain 0 or more "_" markers
                             const segParts = segment.split("_");
                             const segBlanksCount = segParts.length - 1;
-                            // Capture blankIdx at start of this segment
                             const segStartBlankIdx = globalBlankIdx;
                             globalBlankIdx += segBlanksCount;
 
@@ -2817,7 +3339,7 @@ export default function FlashcardPlayerPage() {
                                     {Array.from(part).map((char, charIdx) => (
                                       <div
                                         key={charIdx}
-                                        className="px-0 min-w-0 h-10 md:w-12 md:h-14 flex items-center justify-center md:bg-white md:border-4 md:border-slate-100 md:rounded-2xl md:shadow-sm text-xl md:text-2xl font-black text-slate-800 border-b-2 border-transparent md:border-b-0 mx-[0.5px] md:mx-0.5 shrink-0"
+                                        className="w-7 h-10 sm:w-9 sm:h-12 md:w-12 md:h-14 flex items-center justify-center bg-white border-2 md:border-4 border-slate-100 rounded-xl md:rounded-2xl shadow-sm text-lg sm:text-xl md:text-2xl font-black text-slate-800 mx-[1.5px] md:mx-0.5 shrink-0"
                                       >
                                         {char}
                                       </div>
@@ -2825,13 +3347,12 @@ export default function FlashcardPlayerPage() {
 
                                     {i < segParts.length - 1 &&
                                       (() => {
-                                        // Determine which data blank(s) this "_" maps to
                                         const blankDataIdx =
                                           segStartBlankIdx + i;
                                         const blanksToRender =
                                           globalTotalBlanks === 1 &&
                                           pattern.blanks.length > 1
-                                            ? pattern.blanks // single marker = all blanks grouped
+                                            ? pattern.blanks
                                             : [
                                                 pattern.blanks[blankDataIdx] ||
                                                   "",
@@ -2840,7 +3361,7 @@ export default function FlashcardPlayerPage() {
                                         return (
                                           <div
                                             key={`blanks-${segIdx}-${i}`}
-                                            className="flex gap-0.5 md:gap-1 shrink-0"
+                                            className="flex gap-1 shrink-0 mx-0.5"
                                           >
                                             {blanksToRender.flatMap(
                                               (blk, bIdxInGroup) =>
@@ -2849,6 +3370,11 @@ export default function FlashcardPlayerPage() {
                                                 }).map((_, subIdx) => {
                                                   const currentIdx = charBoxIdx;
                                                   charBoxIdx++;
+                                                  const ansArr = Array.isArray(
+                                                    userAnswer,
+                                                  )
+                                                    ? userAnswer
+                                                    : [];
                                                   return (
                                                     <input
                                                       key={`${bIdxInGroup}-${subIdx}`}
@@ -2860,23 +3386,23 @@ export default function FlashcardPlayerPage() {
                                                         gameState === "feedback"
                                                       }
                                                       type="text"
+                                                      enterKeyHint="next"
                                                       maxLength={1}
                                                       spellCheck={false}
                                                       autoComplete="off"
                                                       autoCorrect="off"
                                                       autoCapitalize="off"
                                                       value={
-                                                        userAnswer[
-                                                          currentIdx
-                                                        ] || ""
+                                                        ansArr[currentIdx] || ""
                                                       }
                                                       onChange={(e) => {
-                                                        const val =
-                                                          e.target.value.slice(
-                                                            -1,
-                                                          );
+                                                        const raw =
+                                                          e.target.value;
+                                                        const val = raw
+                                                          ? raw.slice(-1)
+                                                          : "";
                                                         const newAns = [
-                                                          ...userAnswer,
+                                                          ...ansArr,
                                                         ];
                                                         newAns[currentIdx] =
                                                           val;
@@ -2884,8 +3410,7 @@ export default function FlashcardPlayerPage() {
                                                         if (
                                                           val &&
                                                           currentIdx <
-                                                            userAnswer.length -
-                                                              1
+                                                            ansArr.length - 1
                                                         ) {
                                                           document
                                                             .getElementById(
@@ -2898,9 +3423,7 @@ export default function FlashcardPlayerPage() {
                                                         if (
                                                           e.key ===
                                                             "Backspace" &&
-                                                          !userAnswer[
-                                                            currentIdx
-                                                          ] &&
+                                                          !ansArr[currentIdx] &&
                                                           currentIdx > 0
                                                         ) {
                                                           document
@@ -2908,16 +3431,20 @@ export default function FlashcardPlayerPage() {
                                                               `complete-input-${currentIdx - 1}`,
                                                             )
                                                             ?.focus();
+                                                        } else if (
+                                                          e.key === "Enter"
+                                                        ) {
+                                                          handleCheckAnswer();
                                                         }
                                                       }}
-                                                      className={`w-[1.1ch] md:w-12 h-10 md:h-14 bg-transparent md:bg-slate-50 border-b-2 md:border-4 md:rounded-2xl mx-[0.5px] md:mx-0.5 text-xl md:text-2xl font-black text-center outline-none transition-all shrink-0 ${
+                                                      className={`w-8 h-10 sm:w-9 sm:h-12 md:w-12 md:h-14 bg-slate-50 border-2 md:border-4 rounded-xl md:rounded-2xl text-lg sm:text-xl md:text-2xl font-black text-center outline-none transition-all shrink-0 ${
                                                         gameState === "feedback"
                                                           ? isCorrect
-                                                            ? "border-emerald-500 md:bg-emerald-50 text-emerald-700"
-                                                            : "border-rose-500 md:bg-rose-50 text-rose-700"
+                                                            ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                                                            : "border-rose-500 bg-rose-50 text-rose-700"
                                                           : isCorrect === false
-                                                            ? "border-rose-500 md:bg-rose-50 animate-shake"
-                                                            : "border-slate-200 md:border-slate-100 focus:border-indigo-600 md:focus:bg-white text-slate-800"
+                                                            ? "border-rose-500 bg-rose-50 animate-pulse"
+                                                            : "border-slate-200 focus:border-indigo-600 focus:bg-white text-slate-800"
                                                       }`}
                                                       placeholder=""
                                                     />
@@ -2938,7 +3465,7 @@ export default function FlashcardPlayerPage() {
                   </div>
                 )}
 
-                {/* Listen Choice / Def Choice — Same UI as regular choice */}
+                {/* Listen Choice / Def Choice */}
                 {(activeTaskType === "listen_choice" ||
                   activeTaskType === "def_choice") &&
                   (() => {
@@ -2948,29 +3475,31 @@ export default function FlashcardPlayerPage() {
                         : "def_choice";
                     const taskData =
                       card.tasks?.[taskKey] || card.tasks?.choice;
-                    if (!taskData) return null;
+                    if (!taskData && cardOptions.length === 0) return null;
                     const renderOptions =
                       cardOptions.length > 0
                         ? cardOptions
-                        : taskData.options || [];
+                        : taskData?.options || [];
                     return (
-                      <div className="space-y-4">
-                        {/* For listen_choice: show listen controls */}
+                      <div className="space-y-3 md:space-y-4">
                         {activeTaskType === "listen_choice" && (
-                          <div className="flex justify-center gap-3 mb-2">
+                          <div className="flex justify-center gap-3 mb-1">
                             <button
-                              onClick={() => playCardAudio(card)}
-                              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl text-indigo-600 font-bold transition-all shadow-sm active:scale-95"
+                              type="button"
+                              onClick={() => {
+                                getAudioContext();
+                                playCardAudio(card);
+                              }}
+                              className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl text-indigo-600 font-bold transition-all shadow-sm active:scale-95 text-sm"
                             >
                               <Volume2 className="w-4 h-4 animate-pulse" />
                               Nghe từ
                             </button>
                           </div>
                         )}
-                        {/* For def_choice: show definition */}
                         {activeTaskType === "def_choice" &&
                           (card.definition_en || card.definition_vi) && (
-                            <blockquote className="mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-5 py-4 text-left text-base font-semibold leading-relaxed text-slate-700">
+                            <blockquote className="mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 md:px-5 md:py-4 text-left text-sm md:text-base font-semibold leading-relaxed text-slate-700">
                               <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-1">
                                 Định nghĩa
                               </span>
@@ -2978,12 +3507,12 @@ export default function FlashcardPlayerPage() {
                             </blockquote>
                           )}
 
-                        <div className="flex items-center justify-between px-4">
+                        <div className="flex items-center justify-between px-1 sm:px-2">
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                              Progress
+                              Tiến độ
                             </span>
-                            <span className="text-sm font-black text-indigo-600">
+                            <span className="text-xs md:text-sm font-black text-indigo-600">
                               {correctSelected.length} /{" "}
                               {(renderOptions || []).filter((o) => o.is_correct)
                                 .length || 1}
@@ -2991,17 +3520,17 @@ export default function FlashcardPlayerPage() {
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                              Attempts Left
+                              Còn lại
                             </span>
                             <span
-                              className={`text-sm font-black ${attemptsLeft === 1 ? "text-rose-500 animate-pulse" : "text-slate-600"}`}
+                              className={`text-xs md:text-sm font-black ${attemptsLeft === 1 ? "text-rose-500 animate-pulse" : "text-slate-600"}`}
                             >
-                              {attemptsLeft}
+                              {attemptsLeft} lượt
                             </span>
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                           {renderOptions.map((opt, i) => {
                             const isWrong = wrongSelected.includes(opt.text);
                             const isCorrectFound = correctSelected.includes(
@@ -3016,22 +3545,22 @@ export default function FlashcardPlayerPage() {
                                   isCorrectFound
                                 }
                                 onClick={() => handleChoiceToggle(opt.text)}
-                                className={`group p-6 rounded-[1.5rem] border-2 transition-all text-left relative active:scale-98 ${
+                                className={`group p-4 sm:p-5 md:p-6 min-h-[56px] rounded-2xl md:rounded-[1.5rem] border-2 transition-all text-left relative active:scale-[0.98] pr-11 ${
                                   isCorrectFound
                                     ? "bg-emerald-50 border-emerald-500 text-emerald-700"
                                     : isWrong
                                       ? "bg-rose-50 border-rose-200 text-rose-300 cursor-not-allowed"
-                                      : "bg-white border-slate-200 hover:border-indigo-300 text-slate-600"
+                                      : "bg-white border-slate-200 hover:border-indigo-300 text-slate-700"
                                 }`}
                               >
-                                <span className="text-lg font-bold">
+                                <span className="text-base md:text-lg font-bold leading-snug block">
                                   {opt.text}
                                 </span>
                                 {isCorrectFound && (
-                                  <CheckCircle2 className="absolute top-4 right-4 w-5 h-5 text-emerald-500" />
+                                  <CheckCircle2 className="absolute top-1/2 -translate-y-1/2 right-4 w-5 h-5 text-emerald-500" />
                                 )}
                                 {isWrong && (
-                                  <X className="absolute top-4 right-4 w-5 h-5 text-rose-300" />
+                                  <X className="absolute top-1/2 -translate-y-1/2 right-4 w-5 h-5 text-rose-300" />
                                 )}
                               </button>
                             );
@@ -3041,62 +3570,73 @@ export default function FlashcardPlayerPage() {
                     );
                   })()}
 
-                {/* Listen Write / Def Write / Context Def — Text input like fill */}
+                {/* Listen Write / Def Write / Context Def */}
                 {(activeTaskType === "listen_write" ||
                   activeTaskType === "def_write" ||
                   activeTaskType === "context_def_vi" ||
                   activeTaskType === "context_def_en") && (
                   <div
                     key={`${currentCardIdx}-${activeTaskType}`}
-                    className="relative flex flex-col items-center gap-4 md:gap-6"
+                    className="relative flex flex-col items-center gap-3 md:gap-5"
                   >
-                    {/* For listen_write: show listen control */}
                     {activeTaskType === "listen_write" && (
                       <div className="flex justify-center gap-3">
                         <button
-                          onClick={() => playCardAudio(card)}
-                          className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl text-indigo-600 font-bold transition-all shadow-sm active:scale-95"
+                          type="button"
+                          onClick={() => {
+                            getAudioContext();
+                            playCardAudio(card);
+                          }}
+                          className="flex items-center gap-2 px-5 py-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl text-indigo-600 font-bold transition-all shadow-sm active:scale-95 text-sm"
                         >
                           <Volume2 className="w-4 h-4 animate-pulse" />
                           Nghe từ
                         </button>
                       </div>
                     )}
-                    {/* For def_write: show definition */}
                     {activeTaskType === "def_write" &&
                       (card.definition_en || card.definition_vi) && (
-                        <blockquote className="w-full mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-5 py-4 text-left text-base font-semibold leading-relaxed text-slate-700">
+                        <blockquote className="w-full mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 md:px-5 md:py-4 text-left text-sm md:text-base font-semibold leading-relaxed text-slate-700">
                           <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-1">
                             Định nghĩa
                           </span>
                           {card.definition_en || card.definition_vi}
                         </blockquote>
                       )}
-                    {/* For context tasks: show context sentence */}
                     {(activeTaskType === "context_def_vi" ||
                       activeTaskType === "context_def_en") &&
                       card.context?.trim() && (
-                        <blockquote className="w-full mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-5 py-4 text-left text-base font-semibold leading-relaxed text-slate-700">
+                        <blockquote className="w-full mx-auto max-w-2xl rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 md:px-5 md:py-4 text-left text-sm md:text-base font-semibold leading-relaxed text-slate-700">
                           <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-1">
                             Câu ngữ cảnh
                           </span>
                           {card.context}
                         </blockquote>
                       )}
-                    <div className="w-full flex items-center justify-end mb-2">
-                      <div className="flex items-center gap-2 px-3 py-1 bg-slate-50/50 rounded-full border border-slate-100">
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                      {dynamicHint && (
+                        <div className="flex items-center gap-1.5 px-3 py-1 bg-purple-50 rounded-full border border-purple-100 animate-in fade-in slide-in-from-left-2">
+                          <Sparkles className="w-3 h-3 text-purple-400" />
+                          <span className="text-[9px] font-black text-purple-600 uppercase tracking-widest">
+                            {dynamicHint}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-50 rounded-full border border-slate-100 ml-auto">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                          SỐ LẦN THỬ
+                          LẦN THỬ
                         </span>
-                        <span className="text-sm font-black text-slate-600">
+                        <span className="text-xs md:text-sm font-black text-slate-600">
                           {attemptsLeft}
                         </span>
                       </div>
                     </div>
                     <input
+                      id="fill-input"
                       autoFocus
                       disabled={gameState === "feedback"}
                       type="text"
+                      enterKeyHint="done"
                       autoComplete="off"
                       autoCorrect="off"
                       autoCapitalize="off"
@@ -3110,14 +3650,14 @@ export default function FlashcardPlayerPage() {
                               ? "Viết định nghĩa tiếng Anh..."
                               : "Viết định nghĩa tiếng Việt..."
                       }
-                      className={`w-full p-4 md:p-8 bg-slate-50 rounded-2xl md:rounded-[2rem] text-xl md:text-4xl font-black text-center outline-none border-2 transition-all ${
+                      className={`w-full p-4 sm:p-5 md:p-7 bg-slate-50 rounded-2xl md:rounded-[2rem] text-xl sm:text-2xl md:text-4xl font-black text-center outline-none border-2 transition-all ${
                         gameState === "feedback"
                           ? isCorrect
                             ? "border-emerald-500 bg-emerald-50 text-emerald-700"
                             : "border-rose-500 bg-rose-50 text-rose-700"
                           : isCorrect === false
-                            ? "border-rose-500 bg-rose-50 animate-shake"
-                            : "border-transparent focus:border-indigo-600 focus:bg-white text-slate-800"
+                            ? "border-rose-500 bg-rose-50 animate-pulse"
+                            : "border-slate-200 focus:border-indigo-600 focus:bg-white text-slate-800"
                       }`}
                       value={userAnswer || ""}
                       onChange={(e) => setUserAnswer(e.target.value)}
@@ -3127,226 +3667,88 @@ export default function FlashcardPlayerPage() {
                     />
                   </div>
                 )}
-
-                {/* FINISHED STATE */}
-                {gameState === "finished" &&
-                  (() => {
-                    const isPerfectScore =
-                      userResults.length > 0 &&
-                      userResults.every((res) => res.isCorrect);
-                    return (
-                      <div className="text-center py-10 space-y-8 animate-in fade-in zoom-in-95 duration-500">
-                        {!showReview ? (
-                          <>
-                            {isPerfectScore ? (
-                              <>
-                                <div className="flex justify-center relative">
-                                  <div className="absolute inset-0 bg-amber-400/10 rounded-full blur-3xl animate-pulse" />
-                                  <div className="w-36 h-36 bg-gradient-to-tr from-amber-400 via-yellow-400 to-amber-500 text-white rounded-[2.5rem] flex items-center justify-center shadow-3xl shadow-amber-400/30 border-4 border-amber-300 animate-bounce duration-[2000ms] relative z-10">
-                                    <Crown className="w-20 h-20 fill-current text-amber-950" />
-                                    <Sparkles className="absolute -top-2 -right-2 w-8 h-8 text-yellow-300 animate-spin duration-[6s]" />
-                                    <Star className="absolute -bottom-1 -left-2 w-6 h-6 text-yellow-300 animate-pulse" />
-                                  </div>
-                                </div>
-                                <div className="relative z-10 space-y-3">
-                                  <h2 className="text-5xl font-black text-amber-500 uppercase tracking-tight flex items-center justify-center gap-2">
-                                    <Sparkles className="w-9 h-9 fill-current text-amber-400 animate-pulse" />
-                                    PERFECT VICTORY
-                                    <Sparkles className="w-9 h-9 fill-current text-amber-400 animate-pulse" />
-                                  </h2>
-                                  <p className="text-xl text-slate-600 font-bold max-w-lg mx-auto leading-relaxed">
-                                    A truly flawless performance! You answered{" "}
-                                    <span className="text-amber-500 font-black">
-                                      100% correctly
-                                    </span>
-                                    , earned{" "}
-                                    <span className="text-indigo-600 font-black">
-                                      {score} points
-                                    </span>
-                                    , and completed the arena without a single
-                                    mistake! You are an absolute Language
-                                    Legend! 👑
-                                  </p>
-                                </div>
-                              </>
-                            ) : (
-                              <>
-                                <div className="flex justify-center">
-                                  <div className="w-32 h-32 bg-emerald-500 text-white rounded-[2rem] flex items-center justify-center shadow-2xl shadow-emerald-200 rotate-6">
-                                    <Trophy className="w-16 h-16" />
-                                  </div>
-                                </div>
-                                <div>
-                                  <h2 className="text-5xl font-black text-slate-800 mb-4">
-                                    You Nailed It!
-                                  </h2>
-                                  <p className="text-xl text-slate-500 font-medium max-w-md mx-auto">
-                                    {"Challenge complete. You've earned "}{" "}
-                                    <span className="text-indigo-600 font-black">
-                                      {score} points
-                                    </span>
-                                    .
-                                  </p>
-                                </div>
-                              </>
-                            )}
-                            <div className="flex flex-col sm:flex-row gap-4 justify-center pt-8">
-                              <button
-                                onClick={() => navigate("/flashcards")}
-                                className="px-10 py-5 bg-slate-900 text-white font-black rounded-2xl shadow-2xl shadow-slate-200 hover:bg-black transition-all"
-                              >
-                                BACK TO LIST
-                              </button>
-                              <button
-                                onClick={() => setShowReview(true)}
-                                className="px-10 py-5 bg-indigo-600 text-white font-black rounded-2xl shadow-2xl shadow-indigo-200 hover:bg-indigo-700 transition-all flex items-center justify-center gap-2"
-                              >
-                                <History className="w-5 h-5" /> XEM ĐÁP ÁN
-                              </button>
-                            </div>
-                          </>
-                        ) : (
-                          <div className="space-y-6 text-left max-w-2xl mx-auto pb-12">
-                            <div className="flex items-center justify-between sticky top-0 bg-white py-4 z-10 border-b border-slate-100">
-                              <h3 className="text-2xl font-black text-slate-800">
-                                Session Review
-                              </h3>
-                              <button
-                                onClick={() => setShowReview(false)}
-                                className="text-indigo-600 font-bold hover:underline"
-                              >
-                                Summary View
-                              </button>
-                            </div>
-                            <div className="space-y-4">
-                              {userResults.map((res, idx) => (
-                                <div
-                                  key={idx}
-                                  className={`p-6 rounded-3xl border-2 ${res.isCorrect ? "border-emerald-50 bg-emerald-50/20" : "border-rose-50 bg-rose-50/20"} transition-all hover:scale-[1.01]`}
-                                >
-                                  <div className="flex items-start justify-between gap-4 mb-4">
-                                    <div className="flex-1">
-                                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                        Question
-                                      </span>
-                                      <h4 className="text-lg font-bold text-slate-800 leading-tight mt-1">
-                                        {res.card.question}
-                                      </h4>
-                                    </div>
-                                    <div
-                                      className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${res.isCorrect ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}
-                                    >
-                                      {res.isCorrect ? (
-                                        <Check className="w-5 h-5" />
-                                      ) : (
-                                        <X className="w-5 h-5" />
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100/50">
-                                    <div>
-                                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                        Your Answer
-                                      </span>
-                                      <p
-                                        className={`text-base font-black mt-0.5 ${res.isCorrect ? "text-emerald-600" : "text-rose-600"}`}
-                                      >
-                                        {res.userAnswer || (
-                                          <span className="italic opacity-50">
-                                            Timed out
-                                          </span>
-                                        )}
-                                      </p>
-                                    </div>
-                                    <div>
-                                      <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                        Correct Answer
-                                      </span>
-                                      <p className="text-base font-black text-slate-800 mt-0.5">
-                                        {res.targetAnswer}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="mt-4 flex items-center gap-2">
-                                    <span className="px-2 py-0.5 bg-slate-100 text-slate-500 rounded text-[9px] font-black uppercase">
-                                      {res.taskType}
-                                    </span>
-                                    <span className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
-                                      Word: {res.card.word}
-                                      <Volume2
-                                        className="w-3.5 h-3.5 cursor-pointer text-indigo-500 hover:scale-110 active:scale-95 transition-all"
-                                        onClick={() => speakWord(res.card.word)}
-                                      />
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                            <button
-                              onClick={() => navigate("/flashcards")}
-                              className="w-full py-5 bg-slate-900 text-white font-black rounded-2xl mt-8 hover:bg-black transition-all"
-                            >
-                              FINISH REVIEW
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
               </div>
             </div>
 
-            {/* Progress Decorations */}
-            <div className="absolute -bottom-2 -left-2 w-24 h-24 bg-indigo-50 rounded-full blur-3xl opacity-50" />
-            <div className="absolute -top-2 -right-2 w-32 h-32 bg-amber-50 rounded-full blur-3xl opacity-50" />
+            {/* Nút báo lỗi ở góc dưới của mỗi thẻ (hình tam giác có chấm than) */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setInvalidatingCard(card);
+                setShowInvalidModal(true);
+              }}
+              className="absolute bottom-3 right-4 sm:bottom-4 sm:right-6 p-2 rounded-xl text-slate-400 hover:text-amber-600 hover:bg-amber-50 active:scale-95 transition-all flex items-center gap-1 group z-20 cursor-pointer"
+              title="Báo lỗi từ / nghĩa không hợp lệ"
+            >
+              <AlertTriangle className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-slate-400 group-hover:text-amber-500 transition-colors" />
+              <span className="text-[10px] font-bold text-slate-400 group-hover:text-amber-600 transition-colors hidden sm:inline">
+                Báo lỗi
+              </span>
+            </button>
+
+            <div className="absolute -bottom-2 -left-2 w-24 h-24 bg-indigo-50 rounded-full blur-3xl opacity-50 pointer-events-none" />
+            <div className="absolute -top-2 -right-2 w-32 h-32 bg-amber-50 rounded-full blur-3xl opacity-50 pointer-events-none" />
           </div>
 
           {/* Action Footer */}
-          <div className="mt-8 flex items-center justify-between gap-6 relative z-10">
-            <button
-              onClick={() => setShowHint(true)}
-              disabled={gameState === "feedback" || !card.hint}
-              className={`flex items-center gap-2 px-6 py-3 font-bold rounded-2xl transition-all ${showHint || gameState === "feedback" ? "text-indigo-600 bg-indigo-50" : "text-slate-400 hover:text-indigo-600 hover:bg-white bg-transparent"}`}
-            >
-              <HelpCircle className="w-5 h-5" />
-              {showHint ? card.hint || "Không có gợi ý" : "Cần gợi ý?"}
-            </button>
+          <div className="mt-4 md:mt-7 flex items-center justify-between gap-3 relative z-10 pb-2">
+            {card?.hint ? (
+              <button
+                type="button"
+                onClick={() => setShowHint(true)}
+                disabled={gameState === "feedback"}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3.5 sm:px-5 py-3 text-xs sm:text-sm font-bold rounded-xl md:rounded-2xl transition-all max-w-[50%] truncate ${
+                  showHint || gameState === "feedback"
+                    ? "text-indigo-600 bg-indigo-50"
+                    : "text-slate-500 hover:text-indigo-600 hover:bg-white bg-transparent"
+                }`}
+              >
+                <HelpCircle className="w-4 h-4 md:w-5 md:h-5 shrink-0" />
+                <span className="truncate">
+                  {showHint ? card.hint : "Cần gợi ý?"}
+                </span>
+              </button>
+            ) : (
+              <div />
+            )}
 
             {gameState === "playing" ? (
               <button
+                type="button"
                 onClick={() => handleCheckAnswer()}
-                className="px-10 py-4 bg-slate-900 hover:bg-black text-white font-black rounded-2xl shadow-xl shadow-slate-900/10 flex items-center gap-3 transition-all active:scale-95"
+                className="px-6 sm:px-8 md:px-10 py-3.5 md:py-4 bg-slate-900 hover:bg-black text-white font-black text-xs sm:text-sm md:text-base rounded-xl md:rounded-2xl shadow-xl shadow-slate-900/10 flex items-center gap-2 md:gap-3 transition-all active:scale-95 shrink-0"
               >
                 KIỂM TRA
-                <ChevronRight className="w-5 h-5" />
+                <ChevronRight className="w-4 h-4 md:w-5 md:h-5" />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleNext}
-                className="px-10 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl shadow-xl shadow-indigo-200 flex items-center gap-3 transition-all active:scale-95 animate-bounce-horizontal"
+                className="px-6 sm:px-8 md:px-10 py-3.5 md:py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs sm:text-sm md:text-base rounded-xl md:rounded-2xl shadow-xl shadow-indigo-200 flex items-center gap-2 md:gap-3 transition-all active:scale-95 shrink-0"
               >
                 {currentCardIdx < (set?.cards?.length || 0) - 1
                   ? "TIẾP THEO"
                   : "KẾT THÚC"}
-                <ArrowRight className="w-5 h-5" />
+                <ArrowRight className="w-4 h-4 md:w-5 md:h-5" />
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Floating Feedback Card — compact, always within viewport */}
+      {/* Floating Feedback Card */}
       {gameState === "feedback" && (
-        <div className="fixed bottom-4 md:bottom-auto md:top-20 right-3 md:right-6 left-3 md:left-auto md:w-[360px] z-[70] animate-in slide-in-from-bottom-8 md:slide-in-from-right-8 fade-in zoom-in-95 duration-400">
+        <div className="fixed bottom-3 md:bottom-auto md:top-20 right-3 md:right-6 left-3 md:left-auto md:w-[360px] z-[70] animate-in slide-in-from-bottom-8 md:slide-in-from-right-8 fade-in zoom-in-95 duration-300">
           <div
-            className={`bg-white/96 backdrop-blur-xl rounded-2xl shadow-2xl border-2 transition-all flex flex-col relative overflow-hidden max-h-[88vh] overflow-y-auto ${isCorrect ? "border-emerald-200" : "border-rose-200"}`}
+            className={`bg-white/96 backdrop-blur-xl rounded-2xl shadow-2xl border-2 transition-all flex flex-col relative overflow-hidden max-h-[78dvh] overflow-y-auto ${isCorrect ? "border-emerald-200" : "border-rose-200"}`}
           >
-            {/* Header */}
             <div
-              className={`flex items-center gap-3 px-5 py-4 ${isCorrect ? "bg-emerald-50/80" : "bg-rose-50/80"}`}
+              className={`flex items-center gap-3 px-4 sm:px-5 py-3.5 sm:py-4 ${isCorrect ? "bg-emerald-50/80" : "bg-rose-50/80"}`}
             >
               <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-white shadow-md ${isCorrect ? "bg-emerald-500" : "bg-rose-500"}`}
+                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 text-white shadow-md ${isCorrect ? "bg-emerald-500" : "bg-rose-500"}`}
               >
                 {isCorrect ? (
                   <CheckCircle2 className="w-5 h-5" />
@@ -3356,73 +3758,61 @@ export default function FlashcardPlayerPage() {
               </div>
               <div className="flex-1 min-w-0">
                 <h4
-                  className={`text-base font-black leading-none ${isCorrect ? "text-emerald-700" : "text-rose-700"}`}
+                  className={`text-sm sm:text-base font-black leading-none ${isCorrect ? "text-emerald-700" : "text-rose-700"}`}
                 >
                   {isCorrect ? "Tuyệt vời! 🎉" : "Chưa chính xác"}
                 </h4>
                 <p
-                  className={`text-[9px] font-black uppercase tracking-widest mt-0.5 opacity-60 ${isCorrect ? "text-emerald-700" : "text-rose-700"}`}
+                  className={`text-[9px] font-black uppercase tracking-widest mt-1 opacity-70 ${isCorrect ? "text-emerald-700" : "text-rose-700"}`}
                 >
-                  {isCorrect ? "+ ĐIỂM KINH NGHIỆM" : "HÃY GHI NHỚ LẦN SAU"}
+                  {isCorrect
+                    ? streak > 1
+                      ? `Chuỗi ${streak} liên tiếp! 🔥`
+                      : "Chính xác!"
+                    : "HÃY GHI NHỚ TỪ NÀY"}
                 </p>
               </div>
             </div>
 
-            {/* Body */}
-            <div className="px-5 py-4 space-y-3">
-              {/* Word row */}
+            <div className="px-4 sm:px-5 py-3.5 sm:py-4 space-y-2.5 sm:space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex-1 min-w-0">
                   <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block mb-0.5">
                     TỪ VỰNG
                   </span>
-                  <h2 className="text-2xl font-black text-slate-800 leading-tight truncate">
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-800 leading-tight truncate">
                     {card.word}
                   </h2>
                 </div>
                 <button
-                  onClick={() => speakWord(card.word)}
-                  className="shrink-0 p-2 bg-indigo-50 hover:bg-indigo-100 rounded-xl text-indigo-500 transition-colors"
+                  type="button"
+                  onClick={() => playCardAudio(card)}
+                  className="shrink-0 p-2 bg-indigo-50 hover:bg-indigo-100 rounded-xl text-indigo-500 transition-colors active:scale-95"
                 >
                   <Volume2 className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* Meaning */}
               <div>
                 <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block mb-1">
                   Ý NGHĨA
                 </span>
-                <p className="text-sm font-semibold text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 leading-snug">
+                <p className="text-xs sm:text-sm font-semibold text-slate-700 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 leading-snug">
                   {card.meaning}
                 </p>
               </div>
 
-              {/* Correct answer (only on wrong) */}
               {!isCorrect && (
-                <div className="px-3 py-2.5 bg-rose-50 rounded-xl border border-rose-100">
+                <div className="px-3 py-2 bg-rose-50 rounded-xl border border-rose-100">
                   <span className="text-[9px] font-black uppercase tracking-widest text-rose-500 block mb-0.5">
                     ĐÁP ÁN ĐÚNG
                   </span>
-                  <p className="text-base font-black text-rose-700 break-words leading-snug">
-                    {userResults[userResults.length - 1]?.targetAnswer ||
-                      (() => {
-                        if (activeTaskType === "choice")
-                          return card.tasks.choice?.options?.find(
-                            (o) => o.is_correct,
-                          )?.text;
-                        if (activeTaskType === "fill")
-                          return card.tasks.fill?.answers?.[0];
-                        if (activeTaskType === "complete")
-                          return card.tasks.complete?.patterns?.[
-                            activePatternIdx
-                          ]?.blanks?.join("");
-                      })()}
+                  <p className="text-sm sm:text-base font-black text-rose-700 break-words leading-snug">
+                    {feedbackTargetAnswer}
                   </p>
                 </div>
               )}
 
-              {/* Feedback note */}
               <div className="flex items-start gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
                 <Brain className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
                 <p className="text-xs text-slate-500 font-medium leading-snug">
@@ -3434,24 +3824,23 @@ export default function FlashcardPlayerPage() {
               </div>
             </div>
 
-            {/* Footer button */}
-            <div className="px-5 pb-4">
+            <div className="px-4 sm:px-5 pb-4">
               <button
+                type="button"
                 onClick={handleNext}
-                className={`w-full py-3.5 rounded-xl font-black uppercase tracking-wide text-sm transition-all active:scale-95 flex items-center justify-center gap-2 shadow-md ${
+                className={`w-full py-3 sm:py-3.5 rounded-xl font-black uppercase tracking-wide text-xs sm:text-sm transition-all active:scale-95 flex items-center justify-center gap-2 shadow-md ${
                   isCorrect
                     ? "bg-emerald-500 hover:bg-emerald-600 text-white shadow-emerald-200"
                     : "bg-rose-500 hover:bg-rose-600 text-white shadow-rose-200"
                 }`}
               >
-                {currentCardIdx < set.cards.length - 1
+                {currentCardIdx < (set?.cards?.length || 0) - 1
                   ? "Từ Tiếp Theo"
                   : "Hoàn thành"}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Subtle glow */}
             <div
               className={`absolute -bottom-16 -right-16 w-40 h-40 rounded-full blur-[80px] opacity-20 pointer-events-none ${isCorrect ? "bg-emerald-400" : "bg-rose-400"}`}
             />
@@ -3462,24 +3851,24 @@ export default function FlashcardPlayerPage() {
       {/* HUD Backdrop */}
       <div className="fixed inset-0 bg-slate-50 -z-10" />
 
-      {/* Premium Exit Confirmation Modal */}
+      {/* Exit Confirmation Modal */}
       {showExitModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-6 z-50 animate-in fade-in duration-300">
-          <div className="max-w-md w-full bg-white rounded-[2.5rem] p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 bg-rose-50 rounded-3xl flex items-center justify-center text-rose-500 mx-auto mb-6 shadow-lg shadow-rose-100/50 rotate-3">
-              <AlertCircle className="w-10 h-10 animate-pulse" />
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 z-[90] animate-in fade-in duration-300">
+          <div className="max-w-md w-full bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 sm:p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
+            <div className="w-16 h-16 md:w-20 md:h-20 bg-rose-50 rounded-2xl md:rounded-3xl flex items-center justify-center text-rose-500 mx-auto mb-5 shadow-lg shadow-rose-100/50 rotate-3">
+              <AlertCircle className="w-8 h-8 md:w-10 md:h-10 animate-pulse" />
             </div>
-            <h3 className="text-2xl font-black text-slate-800 mb-3">
+            <h3 className="text-xl md:text-2xl font-black text-slate-800 mb-3">
               Thoát khỏi thử thách?
             </h3>
-            <p className="text-slate-500 font-medium text-sm mb-8 leading-relaxed">
+            <p className="text-slate-500 font-medium text-sm mb-7 leading-relaxed">
               Tiến trình làm bài hiện tại sẽ bị mất và không được ghi nhận. Bạn
               có chắc chắn muốn thoát không?
             </p>
-            <div className="flex gap-4">
+            <div className="flex gap-3 md:gap-4">
               <button
                 onClick={() => setShowExitModal(false)}
-                className="flex-1 py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-wider"
+                className="flex-1 py-3.5 md:py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-wider"
               >
                 Tiếp tục học
               </button>
@@ -3488,7 +3877,7 @@ export default function FlashcardPlayerPage() {
                   setShowExitModal(false);
                   navigate("/flashcards");
                 }}
-                className="flex-1 py-4 bg-rose-500 hover:bg-rose-600 text-white font-black rounded-2xl transition-all shadow-lg shadow-rose-100 active:scale-95 text-xs uppercase tracking-wider"
+                className="flex-1 py-3.5 md:py-4 bg-rose-500 hover:bg-rose-600 text-white font-black rounded-2xl transition-all shadow-lg shadow-rose-100 active:scale-95 text-xs uppercase tracking-wider"
               >
                 Thoát
               </button>
@@ -3497,248 +3886,53 @@ export default function FlashcardPlayerPage() {
         </div>
       )}
 
-      {/* All-Mastered Celebration Modal */}
-      {showMasteredModal && (
-        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-md flex items-center justify-center p-6 z-50 animate-in fade-in duration-300">
-          <div className="max-w-md w-full bg-white rounded-[2.5rem] p-10 shadow-2xl border border-amber-100 text-center animate-in zoom-in-95 duration-300">
-            <div
-              className="w-24 h-24 rounded-3xl flex items-center justify-center mx-auto mb-6 shadow-xl shadow-amber-200/50 rotate-3"
-              style={{
-                background: "linear-gradient(135deg, #fbbf24, #f59e0b)",
-              }}
-            >
-              <Crown className="w-12 h-12 text-white drop-shadow" />
+      {/* Confirmation Modal: Mark Word Invalid */}
+      {showInvalidModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 z-[95] animate-in fade-in duration-300">
+          <div className="max-w-md w-full bg-white rounded-[2rem] md:rounded-[2.5rem] p-6 sm:p-8 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
+            <div className="w-16 h-16 bg-amber-50 rounded-2xl md:rounded-3xl flex items-center justify-center text-amber-500 mx-auto mb-4 shadow-lg shadow-amber-100/50">
+              <AlertTriangle className="w-8 h-8" />
             </div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 border border-amber-200 rounded-full text-amber-700 text-[0.65rem] font-black uppercase tracking-widest mb-4">
-              <Sparkles className="w-3 h-3" />
-              Tinh thông hoàn toàn
-            </div>
-            <h3 className="text-2xl font-black text-slate-800 mb-3">
-              Bạn đã thông thạo bộ thẻ này!
+            <h3 className="text-xl font-black text-slate-800 mb-2">
+              Báo từ không hợp lệ?
             </h3>
-            <p className="text-slate-500 font-medium text-sm mb-8 leading-relaxed">
-              Bạn đã học thuộc tất cả các từ trong bộ flashcard này. Bạn có muốn
-              ôn lại lần nữa để củng cố thêm không?
+            <p className="text-slate-600 font-medium text-sm mb-2">
+              Bạn có chắc chắn muốn đánh dấu từ{" "}
+              <span className="text-rose-600 font-black">
+                "{invalidatingCard?.word || card?.word}"
+              </span>{" "}
+              là không hợp lệ (sai nghĩa, lỗi ngữ pháp, vô nghĩa)?
             </p>
-            <div className="flex gap-4">
+            <p className="text-slate-400 text-xs mb-6">
+              Từ này sẽ bị loại bỏ khỏi danh sách ôn tập cá nhân và sẽ không xuất hiện trong các bài flashcard nữa.
+            </p>
+            <div className="flex gap-3">
               <button
+                type="button"
+                disabled={isMarkingInvalid}
                 onClick={() => {
-                  setShowMasteredModal(false);
-                  navigate("/flashcards");
+                  setShowInvalidModal(false);
+                  setInvalidatingCard(null);
                 }}
-                className="flex-1 py-4 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-wider"
+                className="flex-1 py-3.5 border-2 border-slate-200 hover:border-slate-300 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-wider"
               >
-                Quay lại
+                Hủy bỏ
               </button>
               <button
-                onClick={() => {
-                  setShowMasteredModal(false);
-                  startChallenge(true);
-                }}
-                className="flex-1 py-4 text-white font-black rounded-2xl transition-all shadow-lg active:scale-95 text-xs uppercase tracking-wider"
-                style={{
-                  background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                }}
+                type="button"
+                disabled={isMarkingInvalid}
+                onClick={handleMarkInvalid}
+                className="flex-1 py-3.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-2xl transition-all shadow-lg shadow-rose-200 active:scale-95 text-xs uppercase tracking-wider disabled:opacity-50"
               >
-                Ôn lại
+                {isMarkingInvalid ? "Đang xử lý..." : "Xác nhận loại bỏ"}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Premium Error Alert Modal */}
-      {errorModal.show && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-6 z-50 animate-in fade-in duration-300">
-          <div className="max-w-md w-full bg-white rounded-[2.5rem] p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 bg-amber-50 rounded-3xl flex items-center justify-center text-amber-500 mx-auto mb-6 shadow-lg shadow-amber-100/50 -rotate-3">
-              <Zap className="w-10 h-10 fill-current animate-pulse" />
-            </div>
-            <h3 className="text-2xl font-black text-slate-800 mb-3">
-              Thông báo hệ thống
-            </h3>
-            <p className="text-slate-500 font-medium text-sm mb-8 leading-relaxed">
-              {errorModal.message}
-            </p>
-            <button
-              onClick={() => {
-                const back = errorModal.navigateBack;
-                setErrorModal({
-                  show: false,
-                  message: "",
-                  navigateBack: false,
-                });
-                if (back) navigate("/flashcards");
-              }}
-              className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl transition-all shadow-lg shadow-indigo-100 active:scale-95 text-xs uppercase tracking-wider"
-            >
-              {errorModal.navigateBack ? "Quay lại danh sách" : "Đã hiểu"}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ACHIEVEMENT TOASTS STACK */}
-      <div
-        className="fixed z-[60] pointer-events-none 
-        top-1 left-0 right-0 px-4 
-        grid grid-cols-1 items-center /* Mobile: Grid for overlap/non-stack */
-        md:flex md:flex-col md:gap-2 md:items-end md:top-24 md:right-6 md:left-auto md:w-auto md:max-w-sm /* Desktop: Flex for stack */
-      "
-      >
-        {achievementToasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`pointer-events-auto col-start-1 row-start-1 bg-white/95 backdrop-blur-xl border-2 shadow-2xl flex items-center gap-3 md:gap-4 animate-in slide-in-from-top-4 md:slide-in-from-right-10 duration-500 overflow-hidden
-              ${
-                toast.type === "mastered"
-                  ? "border-emerald-100"
-                  : toast.type === "first_encounter"
-                    ? "border-indigo-100"
-                    : toast.type === "first_fill"
-                      ? "border-purple-100"
-                      : toast.type === "unlocked"
-                        ? "border-emerald-100"
-                        : "border-amber-100"
-              }
-              rounded-2xl md:rounded-3xl p-3 md:p-5 w-full max-w-[320px] md:max-w-sm
-            `}
-          >
-            {/* Icon Section */}
-            <div
-              className={`shrink-0 flex items-center justify-center shadow-lg
-              ${
-                toast.type === "mastered"
-                  ? "w-10 h-10 md:w-12 md:h-12 bg-emerald-50 text-emerald-500 rounded-xl md:rounded-2xl animate-bounce"
-                  : toast.type === "first_encounter"
-                    ? "w-10 h-10 md:w-12 md:h-12 bg-indigo-50 text-indigo-500 rounded-xl md:rounded-2xl"
-                    : toast.type === "first_fill"
-                      ? "w-10 h-10 md:w-12 md:h-12 bg-purple-50 text-purple-500 rounded-xl md:rounded-2xl"
-                      : toast.type === "unlocked"
-                        ? "w-10 h-10 md:w-12 md:h-12 bg-emerald-50 text-emerald-500 rounded-xl md:rounded-2xl animate-pulse"
-                        : `w-10 h-10 md:w-12 md:h-12 rounded-xl md:rounded-2xl ${toast.bonusType === "mastery" ? "bg-amber-100 text-amber-600" : "bg-indigo-100 text-indigo-600"}`
-              }
-            `}
-            >
-              {toast.type === "bonus" ? (
-                toast.bonusType === "mastery" ? (
-                  <Crown className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-                ) : (
-                  <Trophy className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-                )
-              ) : toast.type === "mastered" ? (
-                <Award className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-              ) : toast.type === "first_fill" ? (
-                <Award className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-              ) : (
-                <Sparkles className="w-5 h-5 md:w-6 md:h-6 fill-current" />
-              )}
-            </div>
-
-            {/* Content Section */}
-            <div className="flex-1 min-w-0">
-              <span
-                className={`text-[8px] md:text-[9px] font-black uppercase tracking-widest block mb-0.5
-                ${
-                  toast.type === "mastered"
-                    ? "text-emerald-600"
-                    : toast.type === "first_encounter"
-                      ? "text-indigo-600"
-                      : toast.type === "first_fill"
-                        ? "text-purple-600"
-                        : toast.type === "unlocked"
-                          ? "text-emerald-600 animate-pulse"
-                          : "text-amber-600"
-                }
-              `}
-              >
-                {toast.type === "mastered"
-                  ? "ĐÃ THÔNG THẠO!"
-                  : toast.type === "unlocked"
-                    ? "MỞ KHÓA TỪ MỚI!"
-                    : toast.type === "bonus"
-                      ? "PHẦN THƯỞNG XP!"
-                      : "THÀNH TỰU!"}
-              </span>
-
-              <h4 className="text-sm md:text-base font-black text-slate-800 truncate leading-none mb-1">
-                {toast.title || toast.word || "Achievement Unlocked"}
-              </h4>
-
-              <p
-                className={`font-bold truncate leading-tight
-                ${toast.type === "bonus" ? "text-xs md:text-sm text-indigo-600" : "text-[10px] md:text-xs text-slate-500"}
-              `}
-              >
-                {toast.type === "bonus"
-                  ? `+${toast.xp} XP`
-                  : toast.type === "unlocked"
-                    ? toast.meaning
-                    : toast.type === "mastered"
-                      ? toast.meaning
-                      : toast.type === "first_encounter"
-                        ? `Từ vựng: ${toast.word}`
-                        : `Đã viết đúng: ${toast.word}`}
-              </p>
-            </div>
-
-            {/* Close Button */}
-            <button
-              onClick={() =>
-                setAchievementToasts((prev) =>
-                  prev.filter((t) => t.id !== toast.id),
-                )
-              }
-              className="p-1 hover:bg-slate-100 rounded-full text-slate-400 hover:text-slate-600 transition-colors bg-transparent border-none shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        ))}
-      </div>
-
-      {/* Anonymous Play Word Limit Reached Modal */}
-      {showLimitModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center p-6 z-50 animate-in fade-in duration-300">
-          <div className="max-w-md w-full bg-white rounded-[2.5rem] p-10 shadow-2xl border border-slate-100 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 bg-indigo-50 rounded-3xl flex items-center justify-center text-indigo-600 mx-auto mb-6 shadow-lg shadow-indigo-100/50 rotate-3">
-              <Brain className="w-10 h-10 animate-pulse" />
-            </div>
-            <h3 className="text-2xl font-black text-slate-800 mb-3">
-              Đạt giới hạn nháp
-            </h3>
-            <p className="text-slate-500 font-medium text-sm mb-8 leading-relaxed">
-              Bạn đã ôn tập nháp 100 từ ở chế độ khách. Vui lòng đăng nhập để
-              lưu trữ thông tin học tập lâu dài và mở khóa không giới hạn từ
-              vựng, hoặc xóa nháp để tiếp tục!
-            </p>
-            <div className="flex flex-col gap-3">
-              <button
-                onClick={() => {
-                  setShowLimitModal(false);
-                  navigate(`/login?redirect=/flashcards/play/${id}`);
-                }}
-                className="w-full py-4.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-2xl transition-all shadow-lg shadow-indigo-100 active:scale-95 text-xs uppercase tracking-widest cursor-pointer"
-              >
-                Đăng nhập ngay
-              </button>
-              <button
-                onClick={() => {
-                  try {
-                    localStorage.removeItem("anonymous_played_words");
-                  } catch (e) {
-                    console.error(e);
-                  }
-                  setShowLimitModal(false);
-                }}
-                className="w-full py-4 border-2 border-slate-200 hover:border-rose-100 hover:text-rose-600 text-slate-600 font-black rounded-2xl transition-all active:scale-95 text-xs uppercase tracking-widest bg-white cursor-pointer"
-              >
-                Xóa lịch sử nháp
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {renderErrorModal()}
+      {renderToasts()}
     </div>
   );
 }

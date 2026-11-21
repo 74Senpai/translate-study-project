@@ -27,3 +27,5 @@ dist-ssr
 # Vite temp files
 vite.config.js.timestamp-*
 *.mjs
+
+**.env

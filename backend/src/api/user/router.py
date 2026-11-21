@@ -583,6 +583,67 @@ async def delete_personal_word(
     }
 
 
+@router.post("/words/{word_text}/mark-invalid")
+async def mark_user_word_as_invalid(
+    word_text: str,
+    user: dict = Depends(get_current_user),
+    client: Client = Depends(get_system_client)
+):
+    """
+    Đánh dấu một từ là không hợp lệ (sai nghĩa, lỗi chính tả, vô nghĩa).
+    Từ này sẽ được gán trạng thái validation_status = 'invalid' và bị xóa khỏi kho từ của user.
+    """
+    user_id = user.get("sub") or user.get("id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+    clean_w = word_text.strip().lower()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    try:
+        w_rec = client.table("words").select("id").eq("word_text", clean_w).maybe_single().execute()
+        word_id = None
+        if w_rec and w_rec.data:
+            word_id = w_rec.data["id"]
+            client.table("words").update({
+                "is_validated": False,
+                "validation_status": "invalid",
+                "has_meaning": False,
+                "updated_at": now_iso
+            }).eq("id", word_id).execute()
+        else:
+            new_w = client.table("words").insert({
+                "word_text": clean_w,
+                "is_validated": False,
+                "validation_status": "invalid",
+                "has_meaning": False,
+                "created_at": now_iso,
+                "updated_at": now_iso
+            }).execute()
+            if new_w and new_w.data:
+                word_id = new_w.data[0]["id"]
+
+        if word_id:
+            client.table("user_words").delete().eq("user_id", user_id).eq("word_id", word_id).execute()
+        client.table("user_word_statistics").delete().eq("user_id", user_id).eq("word", clean_w).execute()
+
+        s_res = client.table("senses").select("id").eq("word_id", word_id).execute() if word_id else None
+        if s_res and s_res.data:
+            s_ids = [s["id"] for s in s_res.data]
+            client.table("user_sense_progress").delete().eq("user_id", user_id).in_("sense_id", s_ids).execute()
+            client.table("user_sense_notes").delete().eq("user_id", user_id).in_("sense_id", s_ids).execute()
+    except Exception as e:
+        logger.error(f"Error marking word '{clean_w}' as invalid: {e}")
+        raise HTTPException(status_code=500, detail=f"Không thể cập nhật trạng thái từ: {str(e)}")
+
+    return {
+        "success": True,
+        "message": f"Đã đánh dấu từ '{clean_w}' là không hợp lệ.",
+        "word": clean_w,
+        "validation_status": "invalid"
+    }
+
+
 @router.get("/words/{word_text}/details")
 async def get_word_full_details(
     word_text: str,
