@@ -304,13 +304,13 @@ class DynamicGenerator:
         if supabase_client:
             def _query_user_words(supabase, uid):
                 return supabase.table("user_words").select(
-                    "word_id, translated_count, words(id, word_text)"
-                ).eq("user_id", uid).limit(150).execute()
+                    "word_id, translated_count, words(id, word_text, is_validated, validation_status, has_meaning)"
+                ).eq("user_id", uid).limit(200).execute()
 
             def _query_user_stats(supabase, uid):
                 return supabase.table("user_word_statistics").select(
                     "word, encountered_count, translated_count, total_count"
-                ).eq("user_id", uid).limit(150).execute()
+                ).eq("user_id", uid).limit(200).execute()
 
             try:
                 user_words_result, stats_result = await asyncio.gather(
@@ -328,6 +328,14 @@ class DynamicGenerator:
                     for row in user_words_result.data:
                         word_obj = row.get("words") or {}
                         word_text = word_obj.get("word_text")
+                        val_status = str(word_obj.get("validation_status") or "unverified").lower()
+                        is_val = bool(word_obj.get("is_validated", False))
+                        has_m = word_obj.get("has_meaning")
+
+                        # Không lấy các từ không hợp lệ (no_meaning, invalid, has_meaning is False)
+                        if val_status in ("no_meaning", "invalid") or has_m is False:
+                            continue
+
                         if word_text:
                             words_data.append({
                                 "word": word_text,
@@ -335,6 +343,9 @@ class DynamicGenerator:
                                 "encountered_count": 0,
                                 "word_id": row.get("word_id") or word_obj.get("id"),
                                 "next_review": None,
+                                "is_validated": is_val,
+                                "validation_status": "verified" if is_val else val_status,
+                                "has_meaning": has_m,
                             })
             except Exception as e:
                 logger.warning(f"Error processing user_words result: {e}")
@@ -357,19 +368,22 @@ class DynamicGenerator:
                                 "encountered_count": s.get("encountered_count", 0),
                                 "word_id": None,
                                 "next_review": None,
+                                "is_validated": False,
+                                "validation_status": "unverified",
+                                "has_meaning": None,
                             })
             except Exception as e:
                 logger.debug(f"Error processing user_word_statistics result: {e}")
 
-        # 3. Batch query: Lấy senses & word_id nhanh chóng cho toàn bộ từ
-        # 3.1 Tìm word_id còn thiếu
-        missing_texts = [w["word"].lower() for w in words_data if not w.get("word_id")]
-        word_id_map = {}
-        if missing_texts and supabase_client:
+        # 3. Batch query: Lấy senses & word_id & trạng thái xác thực nhanh chóng cho toàn bộ từ
+        # 3.1 Tìm word_id và trạng thái validation còn thiếu
+        missing_meta_texts = [w["word"].lower() for w in words_data if not w.get("word_id") or w.get("validation_status") == "unverified"]
+        word_meta_map = {}
+        if missing_meta_texts and supabase_client:
             try:
-                for i in range(0, len(missing_texts), 50):
-                    chunk = missing_texts[i:i + 50]
-                    query = supabase_client.table("words").select("id, word_text")
+                for i in range(0, len(missing_meta_texts), 50):
+                    chunk = missing_meta_texts[i:i + 50]
+                    query = supabase_client.table("words").select("id, word_text, is_validated, validation_status, has_meaning")
                     if hasattr(query, "in_"):
                         w_res = query.in_("word_text", chunk).execute()
                     else:
@@ -379,13 +393,34 @@ class DynamicGenerator:
                             wtxt = row.get("word_text", "").lower()
                             if not hasattr(query, "in_") and wtxt not in chunk:
                                 continue
-                            word_id_map[wtxt] = row["id"]
+                            word_meta_map[wtxt] = row
             except Exception as e:
                 logger.debug(f"Batch fetch words error: {e}")
 
+        # Cập nhật word_id và lọc các từ không hợp lệ
+        valid_words_data = []
         for item in words_data:
-            if not item.get("word_id") and item["word"].lower() in word_id_map:
-                item["word_id"] = word_id_map[item["word"].lower()]
+            w_lower = item["word"].lower()
+            if w_lower in word_meta_map:
+                meta = word_meta_map[w_lower]
+                item["word_id"] = meta.get("id") or item.get("word_id")
+                is_val = bool(meta.get("is_validated", False))
+                val_status = str(meta.get("validation_status") or "unverified").lower()
+                has_m = meta.get("has_meaning")
+
+                # Bỏ qua từ không hợp lệ
+                if val_status in ("no_meaning", "invalid") or has_m is False:
+                    continue
+
+                item["is_validated"] = is_val
+                item["validation_status"] = "verified" if is_val else val_status
+                item["has_meaning"] = has_m
+            else:
+                # Nếu từ đã có validation_status là invalid/no_meaning thì bỏ qua
+                if item.get("validation_status") in ("no_meaning", "invalid") or item.get("has_meaning") is False:
+                    continue
+            valid_words_data.append(item)
+        words_data = valid_words_data
 
         all_word_ids = [w["word_id"] for w in words_data if w.get("word_id")]
 
@@ -454,7 +489,11 @@ class DynamicGenerator:
             item["next_review"] = p_data.get("next_review")
             item["attempts"] = item.get("encountered_count", 0) + item.get("translated_count", 0)
 
-        # 4. Sắp xếp & Lọc theo Leitner Spaced Repetition (Box interval) + Ngưỡng thông thạo + Cấu hình ưu tiên
+        # 4. Sắp xếp & Lọc theo:
+        # 1. Ưu tiên lấy các từ đã được xác thực trước (is_verified = True)
+        # 2. Sau đó ưu tiên theo số lượng dịch (translated_count desc)
+        # 3. Tiếp theo là số lượng gặp (encountered_count desc)
+        # 4. Kết hợp Spaced Repetition (đến hạn ôn tập is_due)
         now_iso = datetime.now(timezone.utc).isoformat()
         min_th = leitner.min_threshold
         max_th = leitner.max_threshold
@@ -469,51 +508,56 @@ class DynamicGenerator:
             except Exception:
                 return True
 
-        def get_priority_val(item: Dict[str, Any]) -> float:
-            """Tính điểm ưu tiên theo cấu hình leitner.priority."""
+        def get_count_priority_tuple(item: Dict[str, Any]) -> tuple:
+            """Ưu tiên số lượng dịch, rồi đến số lượng gặp."""
             p = leitner.priority
-            if p in ("translate_desc", "translated_desc"):
-                return float(item.get("translated_count", 0))
-            elif p in ("translate_asc", "translated_asc"):
-                return -float(item.get("translated_count", 0))
+            if p in ("translate_asc", "translated_asc"):
+                return (-float(item.get("translated_count", 0)), -float(item.get("encountered_count", 0)))
             elif p in ("encounter_desc", "encountered_desc", "match_desc"):
-                return float(item.get("encountered_count", 0))
+                return (float(item.get("encountered_count", 0)), float(item.get("translated_count", 0)))
             elif p in ("encounter_asc", "encountered_asc", "match_asc"):
-                return -float(item.get("encountered_count", 0))
-            elif p == "total_asc":
-                return -float(item.get("translated_count", 0) + item.get("encountered_count", 0))
-            elif p == "due_first":
-                return 0.0
-            else:  # default: total_desc (dịch + gặp nhiều nhất)
-                return float(item.get("translated_count", 0) + item.get("encountered_count", 0))
+                return (-float(item.get("encountered_count", 0)), -float(item.get("translated_count", 0)))
+            else:
+                # Mặc định: số lượng dịch nhiều nhất, rồi đến số lượng gặp
+                return (float(item.get("translated_count", 0)), float(item.get("encountered_count", 0)))
 
         sense_words = [item for item in words_data if item.get("sense")]
 
-        # Phân chia 4 tầng ưu tiên:
-        # Tier 1: Nằm trong ngưỡng thông thạo VÀ đến hạn ôn tập (Leitner SRS due)
-        tier1 = [w for w in sense_words if (min_th <= w.get("proficiency", 0.0) <= max_th) and is_due(w)]
-        # Tier 2: Nằm trong ngưỡng thông thạo nhưng chưa tới ngày ôn (ôn sớm)
-        tier2 = [w for w in sense_words if (min_th <= w.get("proficiency", 0.0) <= max_th) and not is_due(w)]
-        # Tier 3: Các từ khác của user đến hạn ôn tập
-        tier1_2_words = {w["word"].lower() for w in (tier1 + tier2)}
-        tier3 = [w for w in sense_words if w["word"].lower() not in tier1_2_words and is_due(w)]
-        # Tier 4: Các từ khác của user chưa tới ngày ôn
-        tier4 = [w for w in sense_words if w["word"].lower() not in tier1_2_words and not is_due(w)]
+        # Tách thành 2 nhóm lớn: Đã xác thực vs Chưa xác thực
+        verified_words = [
+            w for w in sense_words
+            if bool(w.get("is_validated") or str(w.get("validation_status", "")).lower() == "verified")
+        ]
+        unverified_words = [
+            w for w in sense_words
+            if not bool(w.get("is_validated") or str(w.get("validation_status", "")).lower() == "verified")
+        ]
 
-        # Sắp xếp nội bộ từng nhóm theo cấu hình ưu tiên của bộ thẻ
-        if leitner.priority == "due_first":
-            tier1.sort(key=lambda x: str(x.get("next_review") or ""))
-            tier2.sort(key=lambda x: str(x.get("next_review") or ""))
-            tier3.sort(key=lambda x: str(x.get("next_review") or ""))
-            tier4.sort(key=lambda x: str(x.get("next_review") or ""))
-        else:
-            tier1.sort(key=get_priority_val, reverse=True)
-            tier2.sort(key=get_priority_val, reverse=True)
-            tier3.sort(key=get_priority_val, reverse=True)
-            tier4.sort(key=get_priority_val, reverse=True)
+        def sort_group(words_list: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            """Sắp xếp nội bộ nhóm từ: đến hạn (due) -> chưa đến hạn, ưu tiên theo số lượng dịch rồi số lượng gặp."""
+            due_in_th = [w for w in words_list if (min_th <= w.get("proficiency", 0.0) <= max_th) and is_due(w)]
+            not_due_in_th = [w for w in words_list if (min_th <= w.get("proficiency", 0.0) <= max_th) and not is_due(w)]
+            th_words_set = {w["word"].lower() for w in (due_in_th + not_due_in_th)}
+            due_other = [w for w in words_list if w["word"].lower() not in th_words_set and is_due(w)]
+            not_due_other = [w for w in words_list if w["word"].lower() not in th_words_set and not is_due(w)]
 
-        # Lựa chọn danh sách từ cho phiên học (đảm bảo đủ số lượng thẻ mong muốn)
-        selected_words = (tier1 + tier2 + tier3 + tier4)[:total_cards]
+            if leitner.priority == "due_first":
+                due_in_th.sort(key=lambda x: str(x.get("next_review") or ""))
+                not_due_in_th.sort(key=lambda x: str(x.get("next_review") or ""))
+                due_other.sort(key=lambda x: str(x.get("next_review") or ""))
+                not_due_other.sort(key=lambda x: str(x.get("next_review") or ""))
+            else:
+                due_in_th.sort(key=get_count_priority_tuple, reverse=True)
+                not_due_in_th.sort(key=get_count_priority_tuple, reverse=True)
+                due_other.sort(key=get_count_priority_tuple, reverse=True)
+                not_due_other.sort(key=get_count_priority_tuple, reverse=True)
+
+            return due_in_th + not_due_in_th + due_other + not_due_other
+
+        # Ưu tiên lấy từ đã xác thực trước, sau đó mới lấy từ chưa xác thực
+        sorted_verified = sort_group(verified_words)
+        sorted_unverified = sort_group(unverified_words)
+        selected_words = (sorted_verified + sorted_unverified)[:total_cards]
 
         # 6. Build choices & distractors
         available_meanings = list(dict.fromkeys(
@@ -599,6 +643,8 @@ class DynamicGenerator:
                 leitner_box=item.get("leitner_box", 1),
                 selected_task_type=selected_task,
                 question_text=question_txt,
+                is_validated=bool(item.get("is_validated") or str(item.get("validation_status", "")).lower() == "verified"),
+                validation_status="verified" if (item.get("is_validated") or str(item.get("validation_status", "")).lower() == "verified") else str(item.get("validation_status") or "unverified"),
             )
             cards.append(card)
 
@@ -699,15 +745,15 @@ class DynamicGenerator:
                         raw_senses = [s for s in senses_res.data if (hasattr(s_query, "in_") or s.get("id") in sense_ids)]
                         word_ids = [s["word_id"] for s in raw_senses if s.get("word_id")]
 
-                        # Fetch word texts
-                        w_query = supabase_client.table("words").select("id, word_text")
+                        # Fetch word texts and validation metadata
+                        w_query = supabase_client.table("words").select("id, word_text, is_validated, validation_status, has_meaning")
                         if hasattr(w_query, "in_"):
                             words_res = w_query.in_("id", word_ids).execute()
                         else:
                             words_res = w_query.execute()
-                        word_text_map = {}
+                        word_obj_map = {}
                         if words_res and words_res.data:
-                            word_text_map = {w["id"]: w["word_text"] for w in words_res.data if (hasattr(w_query, "in_") or w.get("id") in word_ids)}
+                            word_obj_map = {w["id"]: w for w in words_res.data if (hasattr(w_query, "in_") or w.get("id") in word_ids)}
 
                         # Fetch user statistics for context
                         stat_res = supabase_client.table("user_word_statistics").select(
@@ -720,8 +766,15 @@ class DynamicGenerator:
                         for sense in raw_senses:
                             sense_id = sense["id"]
                             word_id = sense.get("word_id")
-                            word_text = word_text_map.get(word_id, "")
+                            word_info = word_obj_map.get(word_id, {})
+                            word_text = word_info.get("word_text", "")
                             if not word_text or not str(sense.get("meaning_vi") or "").strip():
+                                continue
+
+                            val_status = str(word_info.get("validation_status") or "unverified").lower()
+                            has_m = word_info.get("has_meaning")
+                            is_val = bool(word_info.get("is_validated", False))
+                            if val_status in ("no_meaning", "invalid") or has_m is False:
                                 continue
 
                             prog = progress_map.get(sense_id, {})
@@ -737,6 +790,8 @@ class DynamicGenerator:
                                 "encountered_count": stat.get("encountered_count", 0),
                                 "translated_count": stat.get("translated_count", 0),
                                 "attempts": stat.get("encountered_count", 0) + stat.get("translated_count", 0),
+                                "is_validated": is_val,
+                                "validation_status": "verified" if is_val else val_status,
                             })
             except Exception as e:
                 logger.warning(f"Error querying box {box_number} words: {e}")
@@ -744,14 +799,14 @@ class DynamicGenerator:
         if not words_in_box:
             return []
 
-        # Build distractors pool
+        # Build distractors pool từ toàn bộ words_in_box
         available_meanings = list(dict.fromkeys(
             str(item["sense"].get("meaning_vi") or "").strip()
             for item in words_in_box
             if str(item["sense"].get("meaning_vi") or "").strip()
         ))
 
-        # Supplement distractors if needed
+        # Bổ sung distractors nếu pool quá nhỏ
         if len(available_meanings) < 6 and supabase_client:
             try:
                 query = supabase_client.table("senses").select("meaning_vi")
@@ -767,7 +822,15 @@ class DynamicGenerator:
             except Exception:
                 pass
 
-        random.shuffle(words_in_box)
+        # Sắp xếp ưu tiên: từ đã xác thực trước -> theo số lượng dịch -> theo số lượng gặp
+        words_in_box.sort(
+            key=lambda x: (
+                1 if (x.get("is_validated") or str(x.get("validation_status", "")).lower() == "verified") else 0,
+                x.get("translated_count", 0),
+                x.get("encountered_count", 0),
+            ),
+            reverse=True,
+        )
         selected = words_in_box[:total_cards]
 
         cards = []
@@ -826,6 +889,8 @@ class DynamicGenerator:
                 leitner_box=item.get("leitner_box", box_number),
                 selected_task_type=selected_task,
                 question_text=question_txt,
+                is_validated=bool(item.get("is_validated") or str(item.get("validation_status", "")).lower() == "verified"),
+                validation_status="verified" if (item.get("is_validated") or str(item.get("validation_status", "")).lower() == "verified") else str(item.get("validation_status") or "unverified"),
             )
             cards.append(card)
 
@@ -849,12 +914,20 @@ class DynamicGenerator:
         if supabase_client:
             try:
                 senses_res = supabase_client.table("senses").select(
-                    "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text)"
+                    "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text, is_validated, validation_status, has_meaning)"
                 ).limit(100).execute()
                 if senses_res and senses_res.data:
                     for row in senses_res.data:
                         w_obj = row.get("words") or {}
                         w_text = w_obj.get("word_text")
+                        val_status = str(w_obj.get("validation_status") or "unverified").lower()
+                        has_m = w_obj.get("has_meaning")
+                        is_val = bool(w_obj.get("is_validated", False))
+
+                        # Bỏ qua từ không hợp lệ
+                        if val_status in ("no_meaning", "invalid") or has_m is False:
+                            continue
+
                         if w_text and str(row.get("meaning_vi") or "").strip():
                             items.append({
                                 "id": row.get("id"),
@@ -864,6 +937,8 @@ class DynamicGenerator:
                                 "definition_en": row.get("definition_en"),
                                 "definition_vi": row.get("definition_vi"),
                                 "example_en": row.get("example_en"),
+                                "is_validated": is_val,
+                                "validation_status": "verified" if is_val else val_status,
                             })
             except Exception as e:
                 logger.warning(f"Error fetching system senses: {e}")
@@ -871,7 +946,13 @@ class DynamicGenerator:
         if not items:
             return []
 
-        random.shuffle(items)
+        # Ưu tiên từ đã xác thực trước trong hệ thống
+        items.sort(
+            key=lambda x: (
+                1 if (x.get("is_validated") or str(x.get("validation_status", "")).lower() == "verified") else 0,
+            ),
+            reverse=True,
+        )
         selected = items[:total_cards]
         all_meanings = list(dict.fromkeys(
             str(it.get("meaning_vi") or "").strip()
@@ -933,6 +1014,8 @@ class DynamicGenerator:
                 leitner_box=1,
                 selected_task_type=selected_task,
                 question_text=question_txt,
+                is_validated=bool(it.get("is_validated") or str(it.get("validation_status", "")).lower() == "verified"),
+                validation_status="verified" if (it.get("is_validated") or str(it.get("validation_status", "")).lower() == "verified") else str(it.get("validation_status") or "unverified"),
             )
             cards.append(card)
 

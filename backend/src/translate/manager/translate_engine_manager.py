@@ -199,3 +199,18 @@ class TranslateEngineManager:
             logger.warning(f"Error stopping engine {engine_name}: {e}")
         self.current_engine = None
         self.switch_available_engine()
+
+
+_global_engine_manager: Optional[TranslateEngineManager] = None
+
+
+def get_translate_engine_manager() -> TranslateEngineManager:
+    """Singleton getter for the unified TranslateEngineManager."""
+    global _global_engine_manager
+    if _global_engine_manager is None:
+        _global_engine_manager = TranslateEngineManager()
+        try:
+            _global_engine_manager.switch_available_engine()
+        except Exception as e:
+            logger.warning(f"Could not switch engine during manager init: {e}")
+    return _global_engine_manager

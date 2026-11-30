@@ -13,6 +13,12 @@ class LeitnerConfig(BaseModel):
     max_threshold: float = Field(default=100.0, description="Ngưỡng thông thạo tối đa")
 
 
+class MarkWordInvalidRequest(BaseModel):
+    word: str
+    sense_id: Optional[str] = None
+    reason: Optional[str] = None
+
+
 class FlashcardSettings(BaseModel):
     model_config = {"extra": "ignore"}
 
@@ -145,6 +151,8 @@ class FlashcardCard(BaseModel):
     # Backend-selected task type và câu hỏi — frontend chỉ hiển thị theo đây
     selected_task_type: Optional[str] = None  # "choice", "fill", "complete", "listen_choice", "listen_write", "def_choice", ...
     question_text: Optional[str] = None       # Câu hỏi đã build sẵn, phù hợp với selected_task_type
+    is_validated: Optional[bool] = False      # Trạng thái xác thực từ vựng: True nếu đã xác thực
+    validation_status: Optional[str] = "unverified"  # verified, unverified, invalid, no_meaning
 
     @field_validator("difficulty", mode="before")
     @classmethod
@@ -336,10 +344,10 @@ class SubmitAnswerResponse(BaseModel):
 
 
 class SessionCompletedRequest(BaseModel):
-    session_id: str
+    session_id: Optional[str] = None
     set_id: Optional[str] = None
-    total_score: int
-    streak: int
+    total_score: int = 0
+    streak: int = 0
     results: List[Dict[str, Any]] = []
 
 

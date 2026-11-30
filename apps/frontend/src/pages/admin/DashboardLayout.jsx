@@ -2,13 +2,10 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import {
   LayoutDashboard,
-  BookOpen,
-  MessageSquare,
   LogOut,
   Languages,
   Users,
   Layers,
-  GraduationCap,
   ArrowLeft,
   Boxes,
 } from "lucide-react";
@@ -39,7 +36,6 @@ export default function DashboardLayout() {
   const userRoles = user?.roles || (user?.is_admin ? ["ADMIN"] : []);
   const isAdmin    = user?.is_admin || userRoles.includes("ADMIN");
   const isManager  = isAdmin || userRoles.includes("MANAGER");
-  const isCreator  = isManager || userRoles.includes("CREATOR");
 
   return (
     <div className="flex min-h-screen bg-slate-50 font-sans">
@@ -74,12 +70,6 @@ export default function DashboardLayout() {
             </SidebarLink>
           )}
 
-          {isCreator && (
-            <SidebarLink to="/admin/library" icon={BookOpen}>
-              Library
-            </SidebarLink>
-          )}
-
           <SidebarLink to="/admin/flashcards" icon={Layers}>
             Flashcards
           </SidebarLink>
@@ -87,18 +77,6 @@ export default function DashboardLayout() {
           {isAdmin && (
             <SidebarLink to="/admin/leitner-boxes" icon={Boxes}>
               Box Ghi Nhớ (SRS)
-            </SidebarLink>
-          )}
-
-          {isCreator && (
-            <SidebarLink to="/admin/skills" icon={GraduationCap}>
-              Skills
-            </SidebarLink>
-          )}
-
-          {isManager && (
-            <SidebarLink to="/admin/feedback" icon={MessageSquare}>
-              Feedback
             </SidebarLink>
           )}
 

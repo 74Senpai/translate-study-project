@@ -34,7 +34,8 @@ class AIFlashcardGenerator:
 
     def __init__(self):
         settings = get_settings()
-        self.api_key = settings.gemini_api_key
+        self.api_key = settings.get_gemini_key("admin")
+        self.backup_api_key = settings.gemini_api_key_backup
         self.model = settings.gemini_model or "gemini-2.5-flash"
         self.client = None
         if self.api_key:
@@ -47,9 +48,14 @@ class AIFlashcardGenerator:
         """
         Sinh danh sách cards dựa trên prompt, số lượng, độ khó và các dạng task types.
         """
+        settings = get_settings()
         count = min(30, max(1, req.count))
         task_types = req.task_types or ["choice", "fill", "complete"]
         diff = req.difficulty[0] if req.difficulty else "medium"
+
+        if not settings.ai_admin_enable:
+            logger.info("AI Admin Flashcard generation bị tắt (AI_ADMIN_ENABLE=false). Dùng fallback pool.")
+            return self._generate_fallback_cards(req.prompt, count, task_types, diff, req.include_hint)
 
         if self.client:
             try:
@@ -77,6 +83,22 @@ class AIFlashcardGenerator:
                     items = parsed.get("cards", [])
                     return self._convert_items_to_cards(items, task_types, diff, req.include_hint)
             except Exception as e:
+                if self.backup_api_key and self.backup_api_key != self.api_key:
+                    try:
+                        logger.info("Thử gọi Gemini Flashcard bằng backup API key...")
+                        backup_client = genai.Client(api_key=self.backup_api_key)
+                        resp = backup_client.models.generate_content(
+                            model=self.model,
+                            contents=prompt_text,
+                            config=config,
+                        )
+                        if resp and resp.text:
+                            parsed = json.loads(resp.text)
+                            items = parsed.get("cards", [])
+                            return self._convert_items_to_cards(items, task_types, diff, req.include_hint)
+                    except Exception as be:
+                        logger.warning(f"Backup Gemini Client failed for Flashcards: {be}")
+
                 logger.error(f"Gemini flashcard generation failed: {e}. Falling back to lexical generation.")
 
         # Fallback generation khi không có API key hoặc gặp sự cố

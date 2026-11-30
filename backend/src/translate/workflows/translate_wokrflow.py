@@ -106,6 +106,17 @@ class TranslateWorkflow:
         asyncio.create_task(self._run_stream_task(task, type_resp))
         self._event_count += 1
 
+    async def _vi_en_translate_stream(self, req: TranslateRequest):
+        """
+        Helper async generator for VI→EN translation.
+        Wraps translator output so it can be passed to _add_event as a stream task,
+        keeping event_count accounting consistent with the EN→VI flow.
+        Returns the translated text pieces via a shared list for downstream tasks.
+        """
+        chunks = _input.get_inputs(text=req.text, service=self.translator.__class__.__name__)
+        async for resp in self.translator.translate(source=req.source, chunks=chunks):
+            yield resp
+
     async def _process_vi_en_flow(self, req: TranslateRequest, sentences):
         options = req.option or {}
         enable_translate = _is_enabled(options, "translate", default=True)
@@ -116,17 +127,22 @@ class TranslateWorkflow:
         curr_engine = self.translator.engine_manager.get_current_engine()
         engine_name = curr_engine.name_engine if curr_engine else "default"
 
+        # --- Translate: chạy trước (blocking await) để lấy translated_text cho các bước phụ ---
+        # Dùng _add_event để event_count được tính đúng → vòng drain ở _translate_core hoạt động
         translated_text = req.text
         if enable_translate:
             chunks = _input.get_inputs(text=req.text, service=self.translator.__class__.__name__)
             translated_pieces = []
             async for resp in self.translator.translate(source=req.source, chunks=chunks):
                 translated_pieces.append(resp.translated_text)
+                # Đưa trực tiếp vào queue; đây là trong await nên an toàn
                 await self._queue.put(TranslateWorkflowResponse(type_response=TypeResponse.TRANSLATE, data=resp))
 
-            translated_text = " ".join(translated_pieces).strip()
-            if not translated_text:
-                translated_text = req.text
+            translated_text = " ".join(translated_pieces).strip() or req.text
+
+            # Thêm 1 sentinel để drain loop đếm đúng event này
+            self._event_count += 1
+            await self._queue.put(None)
 
         english_sentences = _input.split_text_to_sentences(translated_text)
 

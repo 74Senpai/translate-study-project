@@ -32,10 +32,11 @@ class GeminiEngine(TranslateEngine):
     def __init__(self):
         super().__init__()
         self.system_prompt = _SYSTEM_PROMPT
-        self.model = _settings.gemini_model
-        self.api_key = _settings.gemini_api_key
+        self.model = _settings.gemini_model or "gemini-2.5-flash"
+        self.api_key = _settings.get_gemini_key("translate")
+        self.backup_api_key = _settings.gemini_api_key_backup
         self.rate_limit = _settings.ai_daily_limit
-        self.available = bool(self.api_key)
+        self.available = bool(self.api_key) and _settings.ai_translate_enable
         self.is_use = False
         self.engine: Optional[genai.Client] = None
         self.name_engine = "Gemini Translate"
@@ -187,11 +188,31 @@ class GeminiEngine(TranslateEngine):
             raise RuntimeError(f"Engine {self.name_engine} API call failed: {e}") from e
 
     def start_engine(self) -> bool:
+        if not _settings.ai_translate_enable:
+            self.available = False
+            return False
+
+        self.api_key = _settings.get_gemini_key("translate")
+        self.backup_api_key = _settings.gemini_api_key_backup
+        if not self.api_key:
+            self.available = False
+            return False
+
         try:
             self.engine = genai.Client(api_key=self.api_key)
             self.available = True
             return True
         except Exception as e:
+            if self.backup_api_key and self.backup_api_key != self.api_key:
+                try:
+                    logger.info("Thử khởi tạo Gemini Translate bằng backup API key...")
+                    self.engine = genai.Client(api_key=self.backup_api_key)
+                    self.api_key = self.backup_api_key
+                    self.available = True
+                    return True
+                except Exception as be:
+                    logger.error(f"Backup Gemini Client failed: {be}")
+
             logger.error(f"Engine {self.name_engine} start failed: {e}")
             self.available = False
             raise RuntimeError(f"Engine {self.name_engine} start failed: {e}") from e
@@ -212,4 +233,8 @@ class GeminiEngine(TranslateEngine):
         return True
 
     def is_available(self) -> bool:
+        if not _settings.ai_translate_enable:
+            return False
+        if not self.api_key and not _settings.get_gemini_key("translate"):
+            return False
         return super().is_available()

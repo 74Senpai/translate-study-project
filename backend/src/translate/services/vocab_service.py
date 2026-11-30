@@ -1,28 +1,52 @@
 """
 Contextual Word Sense Disambiguation (WSD) & Meaning Extraction Pipeline
 
-Pipeline Architecture (5-Method Weighted WSD):
+Pipeline Architecture (6-Method Weighted WSD):
   1. Context Window & SpaCy Token/POS Extraction:
      - Parse sentence into tokens with surface form, lemma, POS, POS tag, and index.
      - Extract surrounding context window of configurable size (`wsd_context_window_size`).
-  2. Five-Method Sense Scoring:
-     - Method 1 (Sentence Embedding, 40%): Embedding câu gốc vs embedding câu thay thế từ đồng nghĩa.
-     - Method 2 (Context Synonym, 30%): Embedding context window vs embedding context window thay thế từ đồng nghĩa.
-     - Method 3 (WordNet Lesk, 10%): Thuật toán Lesk overlap gloss/examples với context window.
-     - Method 4 (Context Definition, 10%): Embedding context window vs embedding definition của sense.
-     - Method 5 (Generated Example, 10%): Tạo example cùng số từ với context, so sánh embedding.
+  2. Six-Method Sense Scoring (Skip if weight == 0):
+     - Method 1 (Sentence Embedding): Embedding câu gốc vs embedding câu thay thế từ đồng nghĩa.
+     - Method 2 (Context Synonym): Embedding context window vs embedding context window thay thế từ đồng nghĩa.
+     - Method 3 (WordNet Lesk): Thuật toán Lesk overlap gloss/examples với context window và câu gốc.
+     - Method 4 (Context Definition): Embedding context window vs embedding definition của sense.
+     - Method 5 (Generated Example): Tạo example cùng số từ với context, so sánh embedding.
+     - Method 6 (Translated Similarity - Nâng cao): Dịch câu thay thế sang tiếng Việt và so sánh embedding với câu dịch gốc.
   3. Percentage Weighted Combination:
-     - Combine 5 method scores using weights from `.env` config.
+     - Combine method scores using weights from `.env` config (bỏ qua phương thức có trọng số = 0).
   4. Trust Mechanism:
      - Composite score >= `wsd_trust_threshold` → is_trusted = True.
   5. Composite Reranking & Sense Selection:
      - Rank senses by composite score with POS match bonus.
   6. Vietnamese Meaning Assignment & Translation:
-     - Batch-translate or individually translate word meanings via translation engine manager, then verify with the translated sentence.
+     - Dịch nghĩa theo sense được WSD lựa chọn, so khớp sự xuất hiện trong câu dịch tiếng Việt.
+     - Đối với từ không có trong WordNet: dịch trực tiếp sang tiếng Việt.
+
+Improvements (v2):
+  - FIX: single_sense_no_wsd logic bug — condition inside `elif len > 1` block was
+    unreachable (inner check was `len == 1`). Now correctly skips WSD only when there
+    is genuinely exactly one synset.
+  - FIX: M1/M2/M6 score averaging — was always dividing by wsd_top_k even when fewer
+    matching variants exist, heavily penalising synsets with few synonyms. Now divides by
+    the actual number of contributing variants.
+  - FIX: _rerank_senses POS bonus — non-matching POS was 0.5 (too lenient). Lowered to
+    0.1 so POS match is more discriminative.
+  - FIX: _compute_single_lesk_score — `max(jaccard, ratio)` was noisy. Replaced with a
+    stable linear blend (0.6*jaccard + 0.4*ratio) + NLTK bonus, capped at 1.0.
+  - IMPROVE: Embedding cache — small per-call LRU cache on get_embedding calls avoids
+    redundant encoding of repeated texts (context window, definition, etc.).
+  - IMPROVE: _verify_against_translation — now also checks token-level (word-by-word)
+    presence, not just exact substring, reducing false negatives for inflected Vietnamese.
+  - IMPROVE: _get_vi_meanings — tries the word's own direct translation first when probes
+    fail, before returning empty list; avoids silent failures.
+  - IMPROVE: _generate_matching_length_example — avoids infinite loop when definition is
+    shorter than target_word_count by padding with target_word instead of cycling.
 """
 
 from typing import List, Optional, Dict, Tuple
 import re
+import unicodedata
+import functools
 import spacy
 import lemminflect
 from loguru import logger
@@ -32,12 +56,16 @@ from nltk.wsd import lesk
 import asyncio
 
 from src.config import get_settings
-from src.translate.manager.translate_engine_manager import TranslateEngineManager
+from src.translate.manager.translate_engine_manager import (
+    TranslateEngineManager,
+    get_translate_engine_manager,
+)
 from src.translate.models.translate_model import TranslateMode
 from src.translate.models.vocab_model import VocabItem, VocabAnalysisResponse
 from src.translate.repositories.vocab_repository import VocabRepository
 from src.translate.services.embedding_service import EmbeddingService
 from src.translate.services.ipa_service import IpaService, get_ipa_service
+from src.translate.services.word_filter import is_valid_english_word, is_obvious_typo_or_noise
 
 LOCATION_NER_LABELS = {"GPE", "LOC", "FAC"}
 KEEP_ORIGINAL_NER_LABELS = {
@@ -47,17 +75,45 @@ SKIP_NER_LABELS = {
     "DATE", "TIME", "PERCENT", "MONEY", "QUANTITY", "ORDINAL", "CARDINAL"
 }
 
+COMMON_IDIOMS: Dict[str, dict] = {
+    "break the ice": {
+        "lemma": "break the ice",
+        "definition": "phá vỡ sự ngại ngùng, làm quen, tạo bầu không khí thoải mái",
+        "contextual_meaning": "phá vỡ sự ngại ngùng, làm quen",
+        "pos": "VERB",
+    },
+    "under the weather": {
+        "lemma": "under the weather",
+        "definition": "cảm thấy không khỏe, khó chịu trong người",
+        "contextual_meaning": "không khỏe, cảm thấy không khỏe",
+        "pos": "ADJ",
+    },
+    "once in a blue moon": {
+        "lemma": "once in a blue moon",
+        "definition": "rất hiếm khi, thỉnh thoảng mới có",
+        "contextual_meaning": "rất hiếm khi",
+        "pos": "ADV",
+    },
+    "run out of": {
+        "lemma": "run out of",
+        "definition": "dùng hết, cạn kiệt, không còn",
+        "contextual_meaning": "hết, cạn kiệt",
+        "pos": "VERB",
+    },
+}
+
 
 class VocabService:
     """
-    5-Method Contextual Word Sense Disambiguation (WSD) Service.
+    6-Method Contextual Word Sense Disambiguation (WSD) Service.
     Combines:
       - M1: Sentence Embedding Similarity (sentence vs synonym-substituted sentence)
       - M2: Context Window Synonym Substitution Embedding Similarity
       - M3: WordNet Lesk algorithm with Context Window
       - M4: Context Window vs Sense Definition Embedding Similarity
       - M5: Generated Example (same word count as context) Embedding Similarity
-    Configurable via .env weights & trust threshold.
+      - M6 (Nâng cao): Cross-Lingual Translated Semantic Similarity
+    Configurable via .env weights & trust threshold (tự động bỏ qua phương thức có trọng số = 0).
     """
 
     def __init__(
@@ -70,9 +126,14 @@ class VocabService:
     ):
         self.repo = repo or VocabRepository()
         self.embedding_service = embedding_service or EmbeddingService(spacy_model=spacy_model)
-        self.engine_manager = engine_manager or TranslateEngineManager()
+        self.engine_manager = engine_manager or get_translate_engine_manager()
         self.ipa_service = ipa_service or get_ipa_service()
         self.nlp = None
+        # Per-instance embedding cache: avoids redundant encoding of repeated text
+        # (context window, definition, sentence variants that share the same text).
+        # Using a plain dict bounded to 256 recent entries via _embed_cache_lru logic.
+        self._embed_cache: Dict[str, object] = {}
+        self._embed_cache_max = 256
         try:
             self.nlp = spacy.load(spacy_model)
         except Exception as e:
@@ -90,6 +151,26 @@ class VocabService:
             self._spell = SpellChecker()
         except Exception as e:
             logger.warning(f"Could not load SpellChecker in VocabService: {e}")
+
+    # ── Embedding Cache Helper ──────────────────────────────────────────────────
+
+    def _get_embedding_cached(self, text: str):
+        """
+        Cached wrapper around EmbeddingService.get_embedding.
+        Avoids redundant encoding when the same text (context window, definition,
+        sentence variants) is requested multiple times within a single WSD call.
+        Uses a simple bounded dict (LRU-eviction when full).
+        """
+        cached = self._embed_cache.get(text)
+        if cached is not None:
+            return cached
+        vec = self.embedding_service.get_embedding(text)
+        # Evict oldest entry when cache is full (simple FIFO for bounded memory)
+        if len(self._embed_cache) >= self._embed_cache_max:
+            oldest_key = next(iter(self._embed_cache))
+            del self._embed_cache[oldest_key]
+        self._embed_cache[text] = vec
+        return vec
 
     @staticmethod
     def _extract_synonyms_from_synset(
@@ -156,10 +237,13 @@ class VocabService:
         if not sentence_text or not sentence_text.strip():
             return VocabAnalysisResponse(sentence=sentence_text, vocabularies=[])
 
+        # Clear per-call embedding cache so it doesn't grow unbounded across sentences.
+        self._embed_cache.clear()
+
         target_tokens = self._extract_target_tokens(sentence_text)
 
-        # Pre-embed original sentence
-        original_vec = self.embedding_service.get_embedding(sentence_text)
+        # Pre-embed original sentence (cached)
+        original_vec = self._get_embedding_cached(sentence_text)
 
         # Load configurable weights & context window from .env settings
         settings = get_settings()
@@ -168,20 +252,22 @@ class VocabService:
         w_lesk = float(getattr(settings, "wsd_weight_lesk", 10.0))
         w_ctx_def = float(getattr(settings, "wsd_weight_ctx_definition", 10.0))
         w_gen_ex = float(getattr(settings, "wsd_weight_generated_example", 10.0))
+        w_trans_embed = float(getattr(settings, "wsd_weight_translated_embed", 0.0))
         window_size = int(getattr(settings, "wsd_context_window_size", 5))
         wsd_top_k = int(getattr(settings, "wsd_top_k", 6))
         max_synonyms = int(getattr(settings, "wsd_max_synonyms", 5))
         trust_threshold = float(getattr(settings, "wsd_trust_threshold", 0.65))
 
-        total_weight = w_sentence_embed + w_ctx_synonym + w_lesk + w_ctx_def + w_gen_ex
+        total_weight = w_sentence_embed + w_ctx_synonym + w_lesk + w_ctx_def + w_gen_ex + w_trans_embed
         if total_weight <= 0:
-            w1, w2, w3, w4, w5 = 0.4, 0.3, 0.1, 0.1, 0.1
+            w1, w2, w3, w4, w5, w6 = 0.4, 0.3, 0.1, 0.1, 0.1, 0.0
         else:
             w1 = w_sentence_embed / total_weight
             w2 = w_ctx_synonym / total_weight
             w3 = w_lesk / total_weight
             w4 = w_ctx_def / total_weight
             w5 = w_gen_ex / total_weight
+            w6 = w_trans_embed / total_weight
 
         vocab_items: List[VocabItem] = []
         meaning_requests: List[Tuple[VocabItem, str, str, str]] = []
@@ -204,6 +290,30 @@ class VocabService:
             is_proper_noun = t_info.get("is_proper_noun", False) or pos_tag == "PROPN"
             is_location = t_info.get("is_location", False)
             is_keep_original = t_info.get("is_keep_original", False)
+
+            # ── Case: Idiom / Thành ngữ định nghĩa sẵn ────────────────────────
+            if t_info.get("fixed_meaning"):
+                item = VocabItem(
+                    word=display_word,
+                    contextual_meaning=t_info["fixed_meaning"],
+                    context_sentence=sentence_text,
+                    simple_example=None,
+                    concept_definition=t_info.get("fixed_definition"),
+                    synonyms=[],
+                    antonyms=[],
+                    context_id=f"idiom_{display_word.replace(' ', '_')}",
+                    sense_id=f"idiom_{display_word.replace(' ', '_')}",
+                    similarity_score=1.0,
+                    is_translated=is_translated,
+                    source_lang=source_lang,
+                    is_phrase=True,
+                    is_trusted=True,
+                    wsd_method_scores=None,
+                    pos=pos_tag,
+                    ipa=self.ipa_service.get_ipa(display_word),
+                )
+                vocab_items.append(item)
+                continue
 
             # ── Case: Tên riêng giữ nguyên (PERSON, ORG, PROPN, ...) ────────
             if is_proper_noun and is_keep_original:
@@ -267,6 +377,7 @@ class VocabService:
                     source_lang=source_lang,
                     is_phrase=is_phrase,
                     pos=pos_tag,
+                    is_proper_noun=is_proper_noun,
                 )
                 vocab_items.append(item)
                 # For translation: use SpaCy lemma (base form) for single words, display_word for phrases
@@ -274,21 +385,12 @@ class VocabService:
                 meaning_requests.append((item, display_word, "", translate_form_direct))
                 continue
 
-            # ── Case: only 1 sense OR 1 sense with no synonyms → translate directly ──
-            single_sense_no_wsd = False
-            if len(synsets) == 1:
-                single_sense_no_wsd = True
-            elif len(synsets) > 1:
-                # Check if all senses combined have no usable synonyms
-                all_synonyms = []
-                for syn in synsets:
-                    syn_lemmas = self._extract_synonyms_from_synset(
-                        syn, [lemma, display_word, surface], max_synonyms
-                    )
-                    all_synonyms.extend(syn_lemmas)
-                # Only treat as "no synonyms" when exactly 1 synset has no external synonyms
-                if len(synsets) == 1 and not all_synonyms:
-                    single_sense_no_wsd = True
+            # ── Case: only 1 sense → skip full WSD, translate directly ──────────
+            # NOTE: when len(synsets) > 1 we always run full WSD regardless of
+            # synonym availability — the old inner `if len(synsets) == 1` guard
+            # was unreachable and caused words with multiple senses but no external
+            # synonyms to skip WSD incorrectly.
+            single_sense_no_wsd = len(synsets) == 1
 
             if single_sense_no_wsd:
                 only_syn = synsets[0]
@@ -315,6 +417,7 @@ class VocabService:
                     is_translated=is_translated,
                     source_lang=source_lang,
                     is_phrase=is_phrase,
+                    is_proper_noun=is_proper_noun,
                     is_trusted=True,
                     wsd_method_scores=None,
                     pos=pos_tag,
@@ -331,10 +434,13 @@ class VocabService:
                 all_tokens_text, token_idx, span_len, window_size
             )
 
-            # Pre-embed context window for M2, M4, M5
-            context_window_vec = self.embedding_service.get_embedding(window_text)
+            # Pre-embed context window for M2, M4, M5 (cached; chỉ khi có ít nhất một phương thức cần dùng)
+            context_window_vec = (
+                self._get_embedding_cached(window_text)
+                if (w2 > 0 or w4 > 0 or w5 > 0) else None
+            )
 
-            # ── Candidate Preparation & 5-Method Feature Calculation ─────
+            # ── Candidate Preparation & 6-Method Feature Calculation ─────
             synset_info: Dict[str, dict] = {}
             # M1: sentence-level synonym variants
             sentence_variants: List[Tuple[str, str, str, str]] = []
@@ -364,95 +470,128 @@ class VocabService:
                     "sense_id": syn_name,
                 }
 
-                # ── M3: WordNet Lesk score (dual: trimmed context + full sentence) ──
-                m3_lesk_scores[syn_name] = self._compute_lesk_score(
-                    syn=syn,
-                    window_tokens=window_tokens,
-                    full_sentence_tokens=all_tokens_text,
-                    target_lemma=lemma,
-                    wn_pos=wn_pos,
-                    stopwords=stopwords,
-                )
-
-                # ── M4: Context Window vs Definition Embedding ─────────────
-                m4_ctx_def_scores[syn_name] = self._compute_ctx_definition_score(
-                    syn=syn,
-                    context_window_vec=context_window_vec,
-                )
-
-                # ── M5: Generated Example Similarity ──────────────────────
-                m5_gen_ex_scores[syn_name] = self._compute_generated_example_score(
-                    syn=syn,
-                    target_word=display_word,
-                    context_word_count=len(window_tokens),
-                    context_window_vec=context_window_vec,
-                )
-
-                # Collect variants for M1 (sentence) and M2 (context window)
-                for s_lemma in syn_lemmas:
-                    # Inflect synonym to match the grammatical form of the original word.
-                    # Uses the full morphology chain: Penn tag → morph features → SpaCy inflect → fallback.
-                    inflected = self._inflect_synonym_to_match(
-                        syn_lemma=s_lemma,
-                        surface=surface,
-                        tag=tag,
-                        morph=morph,
-                        pos_tag=pos_tag,
+                # ── M3: WordNet Lesk score (chỉ tính khi w3 > 0) ───────────────
+                if w3 > 0:
+                    m3_lesk_scores[syn_name] = self._compute_lesk_score(
+                        syn=syn,
+                        window_tokens=window_tokens,
+                        full_sentence_tokens=all_tokens_text,
+                        target_lemma=lemma,
+                        wn_pos=wn_pos,
+                        stopwords=stopwords,
                     )
+                else:
+                    m3_lesk_scores[syn_name] = 0.0
 
-                    # M1 variant: full sentence with synonym substitution
-                    var_sent_words = (
-                        all_tokens_text[:token_idx]
-                        + [inflected]
-                        + all_tokens_text[token_idx + span_len:]
+                # ── M4: Context Window vs Definition Embedding (chỉ tính khi w4 > 0) ──
+                if w4 > 0 and context_window_vec is not None:
+                    m4_ctx_def_scores[syn_name] = self._compute_ctx_definition_score(
+                        syn=syn,
+                        context_window_vec=context_window_vec,
                     )
-                    var_sent = " ".join(var_sent_words)
-                    sentence_variants.append((var_sent, s_lemma, inflected, syn_name))
+                else:
+                    m4_ctx_def_scores[syn_name] = 0.0
 
-                    # M2 variant: context window with synonym substitution
-                    window_start = max(0, token_idx - window_size)
-                    relative_idx = token_idx - window_start
-                    var_ctx_tokens = list(window_tokens)
-                    if 0 <= relative_idx < len(var_ctx_tokens):
-                        var_ctx_tokens[relative_idx] = inflected
-                    var_ctx_text = " ".join(var_ctx_tokens)
-                    context_variants.append((var_ctx_text, s_lemma, inflected, syn_name))
+                # ── M5: Generated Example Similarity (chỉ tính khi w5 > 0) ───
+                if w5 > 0 and context_window_vec is not None:
+                    m5_gen_ex_scores[syn_name] = self._compute_generated_example_score(
+                        syn=syn,
+                        target_word=display_word,
+                        context_word_count=len(window_tokens),
+                        context_window_vec=context_window_vec,
+                    )
+                else:
+                    m5_gen_ex_scores[syn_name] = 0.0
 
-            # ── M1: Sentence Embedding Similarity Scoring ──────────────────
+                # Collect variants for M1 (sentence), M2 (context window), M6 (translated)
+                if w1 > 0 or w2 > 0 or w6 > 0:
+                    for s_lemma in syn_lemmas:
+                        inflected = self._inflect_synonym_to_match(
+                            syn_lemma=s_lemma,
+                            surface=surface,
+                            tag=tag,
+                            morph=morph,
+                            pos_tag=pos_tag,
+                        )
+
+                        if w1 > 0 or w6 > 0:
+                            var_sent_words = (
+                                all_tokens_text[:token_idx]
+                                + [inflected]
+                                + all_tokens_text[token_idx + span_len:]
+                            )
+                            var_sent = " ".join(var_sent_words)
+                            sentence_variants.append((var_sent, s_lemma, inflected, syn_name))
+
+                        if w2 > 0 or w6 > 0:
+                            window_start = max(0, token_idx - window_size)
+                            relative_idx = token_idx - window_start
+                            var_ctx_tokens = list(window_tokens)
+                            if 0 <= relative_idx < len(var_ctx_tokens):
+                                var_ctx_tokens[relative_idx] = inflected
+                            var_ctx_text = " ".join(var_ctx_tokens)
+                            context_variants.append((var_ctx_text, s_lemma, inflected, syn_name))
+
+            # ── M1: Sentence Embedding Similarity Scoring (chỉ tính khi w1 > 0) ──
             m1_synonym_scores: List[Tuple[str, str, float]] = []
-            for var_sent, s_lemma, inflected, syn_name in sentence_variants:
-                var_vec = self.embedding_service.get_embedding(var_sent)
-                score = self.embedding_service.compute_vector_similarity(original_vec, var_vec)
-                m1_synonym_scores.append((s_lemma, syn_name, float(score)))
-
-            # TopK formula for M1: sum of scores of sense in top K divided by K (default 6)
-            sorted_m1 = sorted(m1_synonym_scores, key=lambda x: x[2], reverse=True)
-            top_k_m1 = sorted_m1[:wsd_top_k]
-
             m1_scores: Dict[str, float] = {}
-            for syn in synsets:
-                syn_name = syn.name()
-                synset_top_scores = [score for s_lemma, s_name, score in top_k_m1 if s_name == syn_name]
-                m1_scores[syn_name] = (sum(synset_top_scores) / float(wsd_top_k)) if wsd_top_k > 0 else 0.0
+            if w1 > 0 and sentence_variants:
+                for var_sent, s_lemma, inflected, syn_name in sentence_variants:
+                    var_vec = self._get_embedding_cached(var_sent)
+                    score = self.embedding_service.compute_vector_similarity(original_vec, var_vec)
+                    m1_synonym_scores.append((s_lemma, syn_name, float(score)))
 
-            # ── M2: Context Window Synonym Substitution Similarity ─────────
+                sorted_m1 = sorted(m1_synonym_scores, key=lambda x: x[2], reverse=True)
+                top_k_m1 = sorted_m1[:wsd_top_k]
+
+                for syn in synsets:
+                    syn_name = syn.name()
+                    synset_top_scores = [score for s_lemma, s_name, score in top_k_m1 if s_name == syn_name]
+                    # Divide by actual number of contributing variants (not fixed wsd_top_k)
+                    # to avoid penalising synsets with few synonyms.
+                    denom = len(synset_top_scores) if synset_top_scores else 1
+                    m1_scores[syn_name] = sum(synset_top_scores) / float(denom) if synset_top_scores else 0.0
+            else:
+                for syn in synsets:
+                    m1_scores[syn.name()] = 0.0
+
+            # ── M2: Context Window Synonym Substitution Similarity (chỉ tính khi w2 > 0) ──
             m2_synonym_scores: List[Tuple[str, str, float]] = []
-            for var_ctx, s_lemma, inflected, syn_name in context_variants:
-                var_vec = self.embedding_service.get_embedding(var_ctx)
-                score = self.embedding_service.compute_vector_similarity(context_window_vec, var_vec)
-                m2_synonym_scores.append((s_lemma, syn_name, float(score)))
-
-            # TopK formula for M2: sum of scores of sense in top K divided by K (default 6)
-            sorted_m2 = sorted(m2_synonym_scores, key=lambda x: x[2], reverse=True)
-            top_k_m2 = sorted_m2[:wsd_top_k]
-
             m2_scores: Dict[str, float] = {}
-            for syn in synsets:
-                syn_name = syn.name()
-                synset_top_scores = [score for s_lemma, s_name, score in top_k_m2 if s_name == syn_name]
-                m2_scores[syn_name] = (sum(synset_top_scores) / float(wsd_top_k)) if wsd_top_k > 0 else 0.0
+            if w2 > 0 and context_variants and context_window_vec is not None:
+                for var_ctx, s_lemma, inflected, syn_name in context_variants:
+                    var_vec = self._get_embedding_cached(var_ctx)
+                    score = self.embedding_service.compute_vector_similarity(context_window_vec, var_vec)
+                    m2_synonym_scores.append((s_lemma, syn_name, float(score)))
 
-            # ── 5-Method Weighted Score Fusion ────────────────────────────
+                sorted_m2 = sorted(m2_synonym_scores, key=lambda x: x[2], reverse=True)
+                top_k_m2 = sorted_m2[:wsd_top_k]
+
+                for syn in synsets:
+                    syn_name = syn.name()
+                    synset_top_scores = [score for s_lemma, s_name, score in top_k_m2 if s_name == syn_name]
+                    # Divide by actual contributing variant count (not fixed wsd_top_k).
+                    denom = len(synset_top_scores) if synset_top_scores else 1
+                    m2_scores[syn_name] = sum(synset_top_scores) / float(denom) if synset_top_scores else 0.0
+            else:
+                for syn in synsets:
+                    m2_scores[syn.name()] = 0.0
+
+            # ── M6: WSD Nâng Cao - Cross-Lingual Translated Semantic Similarity (chỉ tính khi w6 > 0) ──
+            m6_scores: Dict[str, float] = {}
+            if w6 > 0 and sentence_variants:
+                m6_scores = await self._compute_translated_similarity_scores(
+                    sentence_text=sentence_text,
+                    sentence_variants=sentence_variants,
+                    synsets=synsets,
+                    wsd_top_k=wsd_top_k,
+                    translated_sentence=translated_sentence,
+                )
+            else:
+                for syn in synsets:
+                    m6_scores[syn.name()] = 0.0
+
+            # ── 6-Method Weighted Score Fusion ────────────────────────────
             synset_votes: Dict[str, float] = {}
             synset_method_details: Dict[str, dict] = {}
             for syn in synsets:
@@ -462,8 +601,9 @@ class VocabService:
                 s3 = m3_lesk_scores.get(syn_name, 0.0)
                 s4 = m4_ctx_def_scores.get(syn_name, 0.0)
                 s5 = m5_gen_ex_scores.get(syn_name, 0.0)
+                s6 = m6_scores.get(syn_name, 0.0)
 
-                composite = (w1 * s1) + (w2 * s2) + (w3 * s3) + (w4 * s4) + (w5 * s5)
+                composite = (w1 * s1) + (w2 * s2) + (w3 * s3) + (w4 * s4) + (w5 * s5) + (w6 * s6)
                 synset_votes[syn_name] = composite
                 synset_method_details[syn_name] = {
                     "m1_sentence_embed": round(s1, 4),
@@ -471,6 +611,7 @@ class VocabService:
                     "m3_lesk": round(s3, 4),
                     "m4_ctx_definition": round(s4, 4),
                     "m5_generated_example": round(s5, 4),
+                    "m6_translated_embed": round(s6, 4),
                     "composite": round(composite, 4),
                 }
 
@@ -517,6 +658,7 @@ class VocabService:
                 is_translated=is_translated,
                 source_lang=source_lang,
                 is_phrase=is_phrase,
+                is_proper_noun=is_proper_noun,
                 is_trusted=is_trusted,
                 wsd_method_scores=synset_method_details.get(best_synset_name),
                 pos=pos_tag,
@@ -534,13 +676,19 @@ class VocabService:
         )
         saved_items = []
         for item in vocab_items:
-            # Chỉ lưu các từ vựng đã đi qua typo (bỏ qua từ sai chính tả)
             clean_w = item.word.strip().lower()
-            if self._spell and not item.is_phrase and not item.is_proper_noun:
-                # Nếu từ là từ đơn và bị spellchecker đánh dấu là unknown (lỗi typo) thì không lưu vào kho từ
-                if clean_w in self._spell.unknown([clean_w]):
-                    logger.info(f"Bỏ qua từ có lỗi chính tả, không lưu vào kho từ cá nhân: '{item.word}'")
-                    continue
+
+            # Lọc bỏ từ rõ ràng là rác / lỗi chính tả / tiếng Việt / cắt cụt
+            if is_obvious_typo_or_noise(clean_w):
+                logger.info(f"Bỏ qua từ sai cú pháp/chính tả/tiếng Việt, không lưu vào kho từ: '{item.word}'")
+                continue
+
+            is_prop = getattr(item, "is_proper_noun", False) or item.pos == "PROPN"
+
+            # Nếu không phải tên riêng hợp lệ, kiểm tra toàn diện qua từ điển / spellchecker
+            if not is_prop and not is_valid_english_word(clean_w, spell_checker=self._spell):
+                logger.info(f"Bỏ qua từ không có nghĩa tiếng Anh hợp lệ: '{item.word}'")
+                continue
 
             if not item.ipa:
                 item.ipa = self.ipa_service.get_ipa(item.word)
@@ -601,9 +749,11 @@ class VocabService:
         else:
             intersection = ctx_words.intersection(sig_words)
             union = ctx_words.union(sig_words)
+            # Stable linear blend: Jaccard (symmetric coverage) + precision-style ratio.
+            # Previously used max(jaccard, ratio) which was noisy and inconsistent.
             jaccard = len(intersection) / len(union) if union else 0.0
             ratio = len(intersection) / max(1, len(sig_words))
-            overlap_score = max(jaccard, ratio)
+            overlap_score = min(1.0, 0.6 * jaccard + 0.4 * ratio)
 
         # NLTK WSD Lesk best match check
         lesk_bonus = 0.0
@@ -661,7 +811,7 @@ class VocabService:
         if not def_text:
             return 0.0
 
-        def_vec = self.embedding_service.get_embedding(def_text)
+        def_vec = self._get_embedding_cached(def_text)
         sim = self.embedding_service.compute_vector_similarity(context_window_vec, def_vec)
         return round(max(0.0, float(sim)), 4)
 
@@ -691,7 +841,7 @@ class VocabService:
         if not generated:
             return 0.0
 
-        gen_vec = self.embedding_service.get_embedding(generated)
+        gen_vec = self._get_embedding_cached(generated)
         sim = self.embedding_service.compute_vector_similarity(context_window_vec, gen_vec)
         return round(max(0.0, float(sim)), 4)
 
@@ -744,12 +894,83 @@ class VocabService:
             if len(def_words) >= target_word_count:
                 return " ".join(def_words[:target_word_count])
             else:
-                # Pad by repeating definition context
-                while len(def_words) < target_word_count:
-                    def_words.append(def_words[len(def_words) % max(1, len(definition.split()))])
-                return " ".join(def_words[:target_word_count])
+                # Pad with target_word to avoid infinite cycling when definition is very short.
+                padded = list(def_words)
+                while len(padded) < target_word_count:
+                    padded.append(target_word)
+                return " ".join(padded[:target_word_count])
 
         return target_word
+
+    async def _compute_translated_similarity_scores(
+        self,
+        sentence_text: str,
+        sentence_variants: List[Tuple[str, str, str, str]],
+        synsets: List[wn.synset],
+        wsd_top_k: int = 6,
+        translated_sentence: Optional[str] = None,
+    ) -> Dict[str, float]:
+        """
+        Method 6 (Nâng cao): Cross-Lingual Translated Semantic Similarity.
+        Dịch câu gốc và các câu thay thế từ đồng nghĩa sang tiếng Việt,
+        sau đó so sánh vector embedding tiếng Việt của câu gốc và câu thay thế.
+        Nếu thay thế đúng nghĩa, bản dịch tiếng Việt của câu thay thế sẽ gần với bản dịch câu gốc.
+        """
+        if not sentence_variants:
+            return {s.name(): 0.0 for s in synsets}
+
+        # 1. Dịch câu gốc sang tiếng Việt nếu chưa có
+        orig_vi = translated_sentence
+        if not orig_vi:
+            try:
+                orig_vi = await self.engine_manager.translate(
+                    source="en",
+                    text=sentence_text,
+                    target_lang="vi",
+                )
+            except Exception as e:
+                logger.debug(f"Failed to translate original sentence for M6: {e}")
+                orig_vi = sentence_text
+
+        orig_vi_vec = self._get_embedding_cached(orig_vi or sentence_text)
+
+        # 2. Lọc các câu thay thế duy nhất để dịch batch (tối đa 12 variants đại diện)
+        sampled_variants = sentence_variants[:12]
+        var_texts = [v[0] for v in sampled_variants]
+
+        try:
+            var_vi_results = await self.engine_manager.translate_batch(
+                source="en",
+                texts=var_texts,
+                target_lang="vi",
+            )
+        except Exception as e:
+            logger.debug(f"Failed to batch translate variants for M6: {e}")
+            var_vi_results = [""] * len(var_texts)
+
+        # 3. Tính cosine similarity giữa embedding bản dịch tiếng Việt
+        m6_variant_scores: List[Tuple[str, str, float]] = []
+        for (var_sent, s_lemma, inflected, syn_name), trans_vi in zip(sampled_variants, var_vi_results):
+            if trans_vi and trans_vi.strip():
+                trans_vec = self._get_embedding_cached(trans_vi)
+                score = self.embedding_service.compute_vector_similarity(orig_vi_vec, trans_vec)
+            else:
+                score = 0.0
+            m6_variant_scores.append((s_lemma, syn_name, float(score)))
+
+        # 4. Tính điểm Top-K cho từng synset
+        sorted_m6 = sorted(m6_variant_scores, key=lambda x: x[2], reverse=True)
+        top_k_m6 = sorted_m6[:wsd_top_k]
+
+        m6_scores: Dict[str, float] = {}
+        for syn in synsets:
+            syn_name = syn.name()
+            top_scores = [score for _, s_name, score in top_k_m6 if s_name == syn_name]
+            # Divide by actual contributing count (not fixed wsd_top_k).
+            denom = len(top_scores) if top_scores else 1
+            m6_scores[syn_name] = sum(top_scores) / float(denom) if top_scores else 0.0
+
+        return m6_scores
 
     # ── Private Helpers ────────────────────────────────────────────────────────
 
@@ -768,6 +989,12 @@ class VocabService:
             # 1. Named Entity Recognition (NER) handling
             for ent in doc.ents:
                 if not ent.text.strip():
+                    continue
+
+                # Lọc bỏ nếu thực chất là typo / chuỗi phím / từ tiếng Việt
+                if is_obvious_typo_or_noise(ent.text):
+                    for idx in range(ent.start, ent.end):
+                        used_indices.add(idx)
                     continue
 
                 # Skip temporal/numerical entities from vocab analysis
@@ -817,7 +1044,37 @@ class VocabService:
                     for idx in range(ent.start, ent.end):
                         used_indices.add(idx)
 
-            # 2. Multi-word Phrase Scanning (n = 4 down to 2) on unconsumed tokens
+            # 2. Idiom Scanning
+            sentence_lower = sentence_text.lower()
+            for idiom_phrase, idiom_info in COMMON_IDIOMS.items():
+                if idiom_phrase in sentence_lower:
+                    # Find token span for this idiom
+                    idiom_words = idiom_phrase.split()
+                    for i in range(n_tokens - len(idiom_words) + 1):
+                        span_text = " ".join(t.text.lower() for t in doc[i:i+len(idiom_words)])
+                        if span_text == idiom_phrase and not any(idx in used_indices for idx in range(i, i + len(idiom_words))):
+                            targets.append({
+                                "idx": i,
+                                "span_len": len(idiom_words),
+                                "surface": idiom_phrase,
+                                "lemma": idiom_info["lemma"],
+                                "display_word": idiom_info["lemma"],
+                                "pos": idiom_info["pos"],
+                                "tag": "VB" if idiom_info["pos"] == "VERB" else "JJ",
+                                "doc_tokens_text": doc_tokens_text,
+                                "is_phrase": True,
+                                "is_proper_noun": False,
+                                "is_location": False,
+                                "is_keep_original": False,
+                                "fixed_meaning": idiom_info["contextual_meaning"],
+                                "fixed_definition": idiom_info["definition"],
+                                "synsets": [],
+                            })
+                            for idx in range(i, i + len(idiom_words)):
+                                used_indices.add(idx)
+                            break
+
+            # 3. Multi-word Phrase Scanning (n = 4 down to 2) on unconsumed tokens
             for n in range(4, 1, -1):
                 for i in range(n_tokens - n + 1):
                     if any(idx in used_indices for idx in range(i, i + n)):
@@ -828,7 +1085,8 @@ class VocabService:
                     first_t = span_tokens[0]
                     last_t = span_tokens[-1]
 
-                    if first_t.is_stop or first_t.is_punct or first_t.pos_ in ("PRON", "DET", "PUNCT", "CCONJ", "SCONJ"):
+                    # Only stop if first token is stop AND not a verb (verbs like give, take, put are stops in Spacy)
+                    if (first_t.is_stop and first_t.pos_ != "VERB") or first_t.is_punct or first_t.pos_ in ("PRON", "DET", "PUNCT", "CCONJ", "SCONJ"):
                         continue
                     if last_t.is_punct or last_t.pos_ in ("PUNCT", "DET", "CCONJ", "SCONJ"):
                         continue
@@ -863,6 +1121,7 @@ class VocabService:
                             else:
                                 phrase_display_parts.append(" " + t.text)
                         phrase_display = "".join(phrase_display_parts)
+                        phrase_lemma_clean = phrase_lemma_underscore.replace("_", " ")
 
                         pos_tag = span_pos_tag or "NOUN"
                         wn_pos = synsets[0].pos()
@@ -874,8 +1133,8 @@ class VocabService:
                             "idx": i,
                             "span_len": n,
                             "surface": phrase_display,
-                            "lemma": phrase_lemma_underscore,
-                            "display_word": phrase_display,
+                            "lemma": phrase_lemma_clean,
+                            "display_word": phrase_lemma_clean,
                             "pos": pos_tag,
                             "tag": "NNP" if pos_tag in ("NOUN", "PROPN") else "VB",
                             "doc_tokens_text": doc_tokens_text,
@@ -889,15 +1148,19 @@ class VocabService:
                         for idx in range(i, i + n):
                             used_indices.add(idx)
 
-            # 3. Single word target extraction for unconsumed tokens
+            # 4. Single word target extraction for unconsumed tokens
             for idx, token in enumerate(doc):
                 if idx in used_indices:
                     continue
                 if not token.is_alpha or token.is_stop:
                     continue
 
-                if token.pos_ == "PROPN":
+                if token.pos_ == "PROPN" and (not token.text.islower()):
                     # Standalone proper noun (not caught by NER entities) -> Tên riêng giữ nguyên
+                    if is_obvious_typo_or_noise(token.text):
+                        used_indices.add(idx)
+                        continue
+
                     targets.append({
                         "idx": idx,
                         "span_len": 1,
@@ -916,14 +1179,32 @@ class VocabService:
                         "synsets": [],
                     })
                     used_indices.add(idx)
-                elif token.pos_ in ("NOUN", "VERB", "ADJ", "ADV"):
+                elif token.pos_ in ("NOUN", "VERB", "ADJ", "ADV") or (token.pos_ == "PROPN" and token.text.islower()):
+                    # Lọc bỏ nếu là typo / rác / từ tiếng Việt
+                    if is_obvious_typo_or_noise(token.lemma_.lower()):
+                        used_indices.add(idx)
+                        continue
+
+                    resolved_pos = token.pos_
+                    if resolved_pos == "PROPN":
+                        # Khôi phục POS cho từ viết thường bị SpaCy gán nhầm PROPN
+                        syns = wn.synsets(token.lemma_.lower())
+                        if any(s.pos() in ("a", "s") for s in syns):
+                            resolved_pos = "ADJ"
+                        elif any(s.pos() == "n" for s in syns):
+                            resolved_pos = "NOUN"
+                        elif any(s.pos() == "v" for s in syns):
+                            resolved_pos = "VERB"
+                        else:
+                            resolved_pos = "NOUN"
+
                     targets.append({
                         "idx": idx,
                         "span_len": 1,
                         "surface": token.text,
                         "lemma": token.lemma_.lower(),
                         "display_word": token.lemma_.lower(),
-                        "pos": token.pos_,
+                        "pos": resolved_pos,
                         "tag": token.tag_,
                         "morph": str(token.morph),
                         "doc_tokens_text": doc_tokens_text,
@@ -1128,7 +1409,8 @@ class VocabService:
         top_k_senses: List[Tuple[str, float]],
     ) -> Tuple[str, float]:
         """
-        Composite reranking: 0.80 * vote_score + 0.20 * pos_bonus.
+        Composite reranking: 0.85 * vote_score + 0.15 * pos_bonus.
+        POS match bonus: 1.0 if POS matches, 0.1 otherwise (more discriminative than 0.5).
         Selects the sense with highest composite score without defaulting to top 1.
         """
         if not top_k_senses:
@@ -1139,9 +1421,10 @@ class VocabService:
 
         for syn_name, vote_score in top_k_senses:
             sense_pos = syn_name.split(".")[1] if syn_name.count(".") >= 1 else ""
-            pos_bonus = 1.0 if (target_pos and sense_pos == target_pos) else 0.5
+            # Lower non-matching POS bonus from 0.5 → 0.1 so POS match is more discriminative.
+            pos_bonus = 1.0 if (target_pos and sense_pos == target_pos) else 0.1
 
-            composite = 0.80 * vote_score + 0.20 * pos_bonus
+            composite = 0.85 * vote_score + 0.15 * pos_bonus
             if composite > best_score:
                 best_score = composite
                 best_name  = syn_name
@@ -1221,6 +1504,17 @@ class VocabService:
         if not meaning_requests:
             return
 
+        # Tự động dịch câu gốc sang tiếng Việt nếu chưa có để phục vụ so khớp nghĩa theo ngữ cảnh
+        if not translated_sentence and sentence_text and sentence_text.strip():
+            try:
+                translated_sentence = await self.engine_manager.translate(
+                    source="en",
+                    text=sentence_text,
+                    target_lang="vi",
+                )
+            except Exception as e:
+                logger.debug(f"Auto translate sentence for context matching failed: {e}")
+
         grouped_requests: Dict[Tuple[str, str], List[VocabItem]] = {}
         for item, word, definition, translate_form in meaning_requests:
             key = (word.casefold(), definition)
@@ -1250,29 +1544,43 @@ class VocabService:
         )
 
         for index, (item, word, definition) in enumerate(batch):
-            meanings = batch_meanings[index] if index < len(batch_meanings) else []
             translate_form = translate_form_lookup.get((word.casefold(), definition), word)
+            meanings = []
 
-            # 2. If no batch meaning or word has synset context, refine via synonym probes
-            if not meanings and item.context_id:
+            # 1. Ưu tiên hàng đầu: Nếu từ đã qua WSD và có sense cụ thể (context_id),
+            # lấy nghĩa tiếng Việt phản ánh đúng Sense đó thông qua synonym probes & definition
+            if item.context_id:
                 meanings = await self._get_vi_meanings(
                     word=translate_form,
                     synset_name=item.context_id.removeprefix("ctx_wn_"),
                     best_substitutes=item.synonyms[:2],
                     definition=definition,
                     sentence_text=sentence_text,
+                    translated_sentence=translated_sentence,
                     pos_tag=item.pos or "",
                 )
-            elif not meanings:
-                # Fallback to single translation via manager using normalized form
+
+            # 2. Fallback: Nếu không có context_id hoặc WSD probe không ra nghĩa,
+            # mới dùng bản dịch thô của từ đơn từ batch translation
+            if not meanings:
+                meanings = batch_meanings[index] if index < len(batch_meanings) else []
+
+            # 3. Fallback cuối cùng nếu batch translation cũng rỗng
+            if not meanings:
                 meanings = await self._translate_term(translate_form, "en", "vi")
 
             if meanings and translated_sentence:
                 meanings = self._verify_against_translation(meanings, translated_sentence)
 
             contextual_meaning = ", ".join(meanings[:3]) if meanings else None
-            if not contextual_meaning and item.pos == "PROPN":
-                contextual_meaning = word
+            if not contextual_meaning:
+                if item.pos == "PROPN":
+                    contextual_meaning = word
+                else:
+                    # Fallback dịch trực tiếp từ gốc để đảm bảo luôn có nghĩa tiếng Việt
+                    fb_meanings = await self._translate_term(word, "en", "vi")
+                    if fb_meanings:
+                        contextual_meaning = ", ".join(fb_meanings[:3])
             for grouped_item in grouped_requests[(word.casefold(), definition)]:
                 grouped_item.contextual_meaning = contextual_meaning
 
@@ -1281,38 +1589,108 @@ class VocabService:
         word: str,
         synset_name: str,
         best_substitutes: List[str],
-        definition: str,
-        sentence_text: str,
+        definition: str = "",
+        sentence_text: str = "",
         translated_sentence: Optional[str] = None,
         pos_tag: str = "",
     ) -> List[str]:
         """
-        Build Vietnamese meanings via manager using synonyms/definition probes.
-        Normalizes synonyms to base lemma form before using as translation probes.
-        Translates candidate probes in batch or individually through manager.
+        Build accurate Vietnamese meanings for the target word.
+        Strategy:
+        1. Sense-conditioned head word translation:
+           Translate f"{word}: {short_definition}" to extract the specific head word for this sense.
+        2. Alternative synset definitions:
+           Capture other senses of the word so that if the whole-sentence translation
+           points to one of them (e.g. bat animal vs bat club, seal animal vs stamp),
+           the correct contextual sense is promoted.
+        3. POS-aware direct word translation:
+           - VERB: query f"to {word}" and strip "để ", "tới ", "đến "
+           - ADJ: query f"very {word}" and strip "rất "
+        4. Direct translation of the word itself.
+        5. Batch all prompts into a single translation call for maximum speed and accuracy.
+        6. Contextual verification against translated_sentence:
+           Candidates that appear in the full sentence translation get highest priority!
         """
         candidates: List[str] = []
-        # best_substitutes are WordNet lemmas — already in base form, use directly as probes
-        probes = list(best_substitutes[:2])
-        if definition:
-            probes = probes + [" ".join(definition.split()[:5])]
+        clean_word = word.strip().lower()
+        if not clean_word:
+            return []
 
-        # Translate probes via manager in batch
-        if probes:
-            probe_results = await self._translate_terms_batch(
-                terms=probes,
-                source_lang="en",
+        prompts: List[str] = []
+        prompt_types: List[str] = []
+
+        # 1. Sense-conditioned translation when synset definition is available
+        if definition:
+            short_def = definition.split(";")[0].split(",")[0].strip()
+            prompts.append(f"{clean_word}: {short_def}")
+            prompt_types.append("sense")
+
+        # 2. Alternative synset definitions to capture distinct senses (e.g. bat animal vs club, seal animal vs stamp)
+        if translated_sentence and len(clean_word.split()) == 1:
+            try:
+                pos_map = {"NOUN": wn.NOUN, "VERB": wn.VERB, "ADJ": wn.ADJ, "ADV": wn.ADV}
+                wn_p = pos_map.get(pos_tag)
+                alt_synsets = wn.synsets(clean_word, pos=wn_p) if wn_p else wn.synsets(clean_word)
+                for s in alt_synsets[:10]:
+                    if synset_name and s.name() == synset_name:
+                        continue
+                    s_def = s.definition().split(";")[0].split(",")[0].strip()
+                    prompts.append(f"{clean_word}: {s_def}")
+                    prompt_types.append("alt")
+            except Exception as e:
+                logger.debug(f"Alt synsets gathering failed for '{word}': {e}")
+
+        # 3. POS-aware prompt
+        if pos_tag == "VERB":
+            prompts.append(f"to {clean_word}")
+            prompt_types.append("pos_verb")
+        elif pos_tag == "ADJ":
+            prompts.append(f"very {clean_word}")
+            prompt_types.append("pos_adj")
+
+        # 4. Direct word
+        prompts.append(clean_word)
+        prompt_types.append("direct")
+
+        # Execute batch translation
+        try:
+            translations = await self.engine_manager.translate_batch(
+                source="en",
+                texts=prompts,
                 target_lang="vi",
             )
-            for p_tokens in probe_results:
-                if p_tokens:
-                    candidates.extend(p_tokens)
-                    break
+        except Exception as e:
+            logger.debug(f"Batch translation failed in _get_vi_meanings for '{word}': {e}")
+            translations = []
 
-        # Fallback to single term translation via manager if candidates empty
-        if not candidates and word:
-            candidates = await self._translate_term(word, "en", "vi")
+        # Extract heads / candidates from results
+        for p_type, trans in zip(prompt_types, translations):
+            if not trans:
+                continue
+            res_lower = trans.strip().lower()
+            if p_type in ("sense", "alt"):
+                head = ""
+                if ":" in res_lower:
+                    head = res_lower.split(":", 1)[0].strip().strip("-").strip()
+                elif "-" in res_lower and not res_lower.startswith("-"):
+                    head = res_lower.split("-", 1)[0].strip()
+                if head and head != clean_word and len(head.split()) <= 3:
+                    if head not in candidates:
+                        candidates.append(head)
+            elif p_type in ("pos_verb", "pos_adj"):
+                for prefix in ("để ", "tới ", "đến ", "sang ", "rất "):
+                    if res_lower.startswith(prefix):
+                        res_lower = res_lower[len(prefix):].strip()
+                if res_lower and res_lower != clean_word and len(res_lower.split()) <= 3:
+                    if res_lower not in candidates:
+                        candidates.append(res_lower)
+            elif p_type == "direct":
+                parts = [p.strip().strip("-").strip() for p in res_lower.split(",")]
+                for p in parts:
+                    if p and p != clean_word and len(p.split()) <= 3 and p not in candidates:
+                        candidates.append(p)
 
+        # 5. Contextual verification against translated_sentence
         if candidates and translated_sentence:
             return self._verify_against_translation(candidates, translated_sentence)
 
@@ -1326,10 +1704,44 @@ class VocabService:
         candidates: List[str],
         translated_sentence: str,
     ) -> List[str]:
-        """Promote candidate translations that appear in translated_sentence."""
+        """
+        Promote candidate translations that appear in the translated sentence.
+
+        Two-tier matching (more robust for Vietnamese):
+          1. Exact substring match (original behaviour).
+          2. Token-level match: each word of the candidate appears somewhere in the
+             translated sentence (handles inflected / reordered Vietnamese tokens).
+        Confirmed candidates are promoted to the front; unconfirmed follow.
+        """
+        # Strip diacritics for a normalised comparison fallback
+        def _strip_accents(s: str) -> str:
+            return "".join(
+                c for c in unicodedata.normalize("NFD", s)
+                if unicodedata.category(c) != "Mn"
+            )
+
         trans_lower = translated_sentence.lower()
-        confirmed   = [c for c in candidates if c.lower() in trans_lower]
-        unconfirmed = [c for c in candidates if c.lower() not in trans_lower]
+        trans_tokens = set(re.findall(r'\w+', trans_lower))
+
+        confirmed: List[str] = []
+        unconfirmed: List[str] = []
+        for c in candidates:
+            c_lower = c.lower()
+            # Tier 1: exact substring
+            if c_lower in trans_lower:
+                confirmed.append(c)
+                continue
+            # Tier 2: all words of the candidate appear as tokens in the translation
+            c_tokens = re.findall(r'\w+', c_lower)
+            if c_tokens and all(tok in trans_tokens for tok in c_tokens):
+                confirmed.append(c)
+                continue
+            # Tier 3: accent-stripped substring fallback (useful for partial diacritic mismatch)
+            if _strip_accents(c_lower) in _strip_accents(trans_lower):
+                confirmed.append(c)
+                continue
+            unconfirmed.append(c)
+
         return (confirmed + unconfirmed)[:3] or candidates[:3]
 
     def _build_direct_item(
@@ -1340,6 +1752,7 @@ class VocabService:
         source_lang: Optional[str] = None,
         is_phrase: bool = False,
         pos: Optional[str] = None,
+        is_proper_noun: bool = False,
     ) -> VocabItem:
         return VocabItem(
             word=word,
@@ -1354,6 +1767,7 @@ class VocabService:
             is_translated=is_translated,
             source_lang=source_lang,
             is_phrase=is_phrase,
+            is_proper_noun=is_proper_noun,
             is_trusted=True,
             wsd_method_scores=None,
             pos=pos,
@@ -1368,6 +1782,7 @@ class VocabService:
         is_translated: bool = False,
         source_lang: Optional[str] = None,
         is_phrase: bool = False,
+        is_proper_noun: bool = False,
     ) -> VocabItem:
         return VocabItem(
             word=word,
@@ -1382,6 +1797,7 @@ class VocabService:
             is_translated=is_translated,
             source_lang=source_lang,
             is_phrase=is_phrase,
+            is_proper_noun=is_proper_noun,
             is_trusted=False,
             wsd_method_scores=None,
             pos=pos_tag,

@@ -278,6 +278,9 @@ class SupabaseVocabRepository:
         clean_w = word.strip().lower()
         if not clean_w or not user_id:
             return None
+        from src.translate.services.word_filter import is_valid_english_word
+        if not is_valid_english_word(clean_w):
+            return None
         now_iso = datetime.now(timezone.utc).isoformat()
         enc_inc = 0 if is_translated else 1
         trans_inc = 1 if is_translated else 0
@@ -612,6 +615,12 @@ class SupabaseVocabRepository:
         """
         clean_word = item.word.strip().lower()
         if not clean_word:
+            return None
+
+        is_prop = getattr(item, "is_proper_noun", False) or getattr(item, "pos", "") == "PROPN"
+        from src.translate.services.word_filter import is_valid_english_word
+        if not is_prop and not is_valid_english_word(clean_word):
+            logger.debug(f"SupabaseVocabRepository: Bỏ qua từ không hợp lệ '{clean_word}'")
             return None
 
         try:

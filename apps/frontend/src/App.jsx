@@ -1,9 +1,6 @@
 import { Routes, Route } from "react-router-dom";
 import TranslatePage from "@/pages/TranslatePage";
-import TopicDetailPage from "@/pages/TopicDetailPage";
 import AuthPage from "@/pages/AuthPage";
-import HistoryPage from "@/pages/HistoryPage";
-import EncounteredWordsPage from "@/pages/EncounteredWordsPage";
 import MyProfilePage from "@/pages/MyProfilePage";
 import NotFoundPage from "@/pages/NotFoundPage";
 import ErrorPage from "@/pages/ErrorPage";
@@ -58,7 +55,6 @@ export default function App() {
       <Routes>
         {/* Public Routes */}
         <Route path="/" element={<TranslatePage />} />
-        <Route path="/library/topic/:slug" element={<TopicDetailPage />} />
         <Route path="/flashcards" element={<FlashcardListPage />} />
         <Route path="/flashcards/play/:id" element={<FlashcardPlayerPage />} />
         <Route path="/settings" element={<SettingsPage />} />
@@ -77,22 +73,6 @@ export default function App() {
         />
 
         {/* Private Routes (Auth Required) */}
-        <Route
-          path="/history"
-          element={
-            <ProtectedRoute>
-              <HistoryPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/saved-words"
-          element={
-            <ProtectedRoute>
-              <EncounteredWordsPage />
-            </ProtectedRoute>
-          }
-        />
         <Route
           path="/profile"
           element={

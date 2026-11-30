@@ -3,8 +3,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { useState } from "react";
 import {
   Languages,
-  History,
-  Bookmark,
   LogOut,
   Download,
   ChevronDown,
@@ -22,8 +20,6 @@ const NAV_LINKS = [
 
 const USER_NAV_LINKS = [
   { to: "/profile", label: "Trang cá nhân", icon: User },
-  { to: "/history", label: "Lịch sử dịch", icon: History },
-  { to: "/saved-words", label: "Từ đã dịch", icon: Bookmark },
 ];
 
 
