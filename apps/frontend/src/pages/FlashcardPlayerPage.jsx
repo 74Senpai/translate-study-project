@@ -923,11 +923,12 @@ export default function FlashcardPlayerPage() {
       }
     }
 
+    const isUpcoming =
+      usage?.event_status === "upcoming" ||
+      usage?.event_status === "not_started";
     if (
       !forceContinue &&
-      (!usage?.can_play ||
-        usage?.event_status === "upcoming" ||
-        usage?.event_status === "ended")
+      (!usage?.can_play || isUpcoming || usage?.event_status === "ended")
     )
       return;
 
@@ -952,6 +953,9 @@ export default function FlashcardPlayerPage() {
         data = response.data;
         setSet(data);
         setSessionId(data.session_id);
+        if (data.usage) {
+          setUsage(data.usage);
+        }
       }
 
       if (!data?.cards || data.cards.length === 0) {
@@ -2103,7 +2107,26 @@ export default function FlashcardPlayerPage() {
     );
   }
 
-  if (gameState === "start")
+  if (gameState === "start") {
+    const remainingAttempts = usage?.remaining_attempts ?? usage?.remaining;
+    const isUpcomingEvent =
+      usage?.event_status === "upcoming" ||
+      usage?.event_status === "not_started";
+    const isEndedEvent = usage?.event_status === "ended";
+    const isUnlimitedAttempts =
+      usage?.daily_limit === 0 || (remainingAttempts ?? 0) > 10000;
+    const isDynamicSet =
+      set?.is_dynamic ||
+      set?.set_type === "user_dynamic" ||
+      set?.set_type === "system_dynamic";
+    const configuredPerPlay = set?.settings?.total_cards || 20;
+    const totalInSet = set?.card_count ?? set?.cards?.length ?? 0;
+    const sessionCardsDisplay = isDynamicSet
+      ? configuredPerPlay
+      : totalInSet > 0
+        ? Math.min(configuredPerPlay, totalInSet)
+        : configuredPerPlay;
+
     return (
       <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4 sm:p-6">
         <div className="max-w-xl w-full bg-white rounded-[2rem] md:rounded-[3rem] p-6 sm:p-10 md:p-12 shadow-2xl shadow-indigo-500/10 text-center border border-slate-200 overflow-hidden relative">
@@ -2133,22 +2156,21 @@ export default function FlashcardPlayerPage() {
                 Thẻ mỗi phiên
               </div>
               <div className="text-xl md:text-2xl font-black text-slate-800">
-                {set?.settings?.total_cards || set?.cards?.length || 0}
+                {sessionCardsDisplay}
               </div>
             </div>
             <div className="bg-slate-50 p-3.5 md:p-4 rounded-2xl border border-slate-100">
               <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1">
-                Lượt hôm nay
+                Lượt còn lại
               </div>
               <div
                 className={`text-xl md:text-2xl font-black ${usage?.can_play ? "text-slate-800" : "text-rose-500"} flex items-center justify-center gap-1`}
               >
                 {usage ? (
-                  usage.daily_limit === 0 ||
-                  usage.remaining_attempts > 10000 ? (
+                  isUnlimitedAttempts ? (
                     <span className="text-2xl md:text-3xl leading-none">∞</span>
                   ) : (
-                    `${usage.daily_limit - usage.remaining_attempts}/${usage.daily_limit}`
+                    `${remainingAttempts ?? 0}/${usage.daily_limit}`
                   )
                 ) : (
                   "--"
@@ -2157,39 +2179,43 @@ export default function FlashcardPlayerPage() {
             </div>
           </div>
 
-          {usage?.event_status === "upcoming" && (
+          {isUpcomingEvent && (
             <div className="bg-amber-50 p-5 md:p-6 rounded-3xl border border-amber-200 mb-6 text-center animate-pulse">
               <span className="text-[10px] font-black uppercase tracking-widest bg-amber-200/50 text-amber-800 px-3 py-1 rounded-full border border-amber-300">
                 SỰ KIỆN SẮP DIỄN RA
               </span>
-              <p className="text-sm font-bold text-slate-600 mt-3 mb-0">
-                Sự kiện này mở cửa bắt đầu từ:
-                <span className="block text-indigo-600 font-black mt-1">
-                  {new Date(usage.event_start_at).toLocaleString("vi-VN", {
-                    timeZone: "Asia/Ho_Chi_Minh",
-                  })}
-                </span>
-              </p>
+              {usage?.event_start_at && (
+                <p className="text-sm font-bold text-slate-600 mt-3 mb-0">
+                  Sự kiện này mở cửa bắt đầu từ:
+                  <span className="block text-indigo-600 font-black mt-1">
+                    {new Date(usage.event_start_at).toLocaleString("vi-VN", {
+                      timeZone: "Asia/Ho_Chi_Minh",
+                    })}
+                  </span>
+                </p>
+              )}
             </div>
           )}
 
-          {usage?.event_status === "ended" && (
+          {isEndedEvent && (
             <div className="bg-rose-50 p-5 md:p-6 rounded-3xl border border-rose-200 mb-6 text-center">
               <span className="text-[10px] font-black uppercase tracking-widest bg-rose-200/50 text-rose-800 px-3 py-1 rounded-full border border-rose-300">
                 SỰ KIỆN ĐÃ KẾT THÚC
               </span>
-              <p className="text-sm font-bold text-slate-600 mt-3 mb-0">
-                Sự kiện đặc biệt này đã khép lại vào lúc:
-                <span className="block text-rose-700 font-black mt-1">
-                  {new Date(usage.event_end_at).toLocaleString("vi-VN", {
-                    timeZone: "Asia/Ho_Chi_Minh",
-                  })}
-                </span>
-              </p>
+              {usage?.event_end_at && (
+                <p className="text-sm font-bold text-slate-600 mt-3 mb-0">
+                  Sự kiện đặc biệt này đã khép lại vào lúc:
+                  <span className="block text-rose-700 font-black mt-1">
+                    {new Date(usage.event_end_at).toLocaleString("vi-VN", {
+                      timeZone: "Asia/Ho_Chi_Minh",
+                    })}
+                  </span>
+                </p>
+              )}
             </div>
           )}
 
-          {usage?.event_status === "active" && (
+          {usage?.event_status === "active" && usage?.event_end_at && (
             <div className="bg-gradient-to-r from-purple-500 via-indigo-500 to-blue-600 text-white p-5 md:p-6 rounded-3xl mb-6 shadow-lg relative overflow-hidden text-center group">
               <div className="absolute top-0 right-0 w-24 h-24 bg-white/10 rounded-full blur-xl -mr-6 -mt-6" />
               <span className="text-[9px] font-black uppercase tracking-widest bg-white/20 text-white px-3 py-1 rounded-full border border-white/10">
@@ -2205,25 +2231,19 @@ export default function FlashcardPlayerPage() {
           <div className="space-y-5">
             <button
               onClick={() => startChallenge(false)}
-              disabled={
-                !usage?.can_play ||
-                usage?.event_status === "upcoming" ||
-                usage?.event_status === "ended"
-              }
+              disabled={!usage?.can_play || isUpcomingEvent || isEndedEvent}
               className={`w-full py-4 md:py-5 font-black rounded-2xl md:rounded-[1.5rem] transition-all flex items-center justify-center gap-3 ${
-                usage?.can_play &&
-                usage?.event_status !== "upcoming" &&
-                usage?.event_status !== "ended"
+                usage?.can_play && !isUpcomingEvent && !isEndedEvent
                   ? "bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg shadow-indigo-100 active:scale-95"
                   : "bg-slate-200 text-slate-400 cursor-not-allowed"
               }`}
             >
-              {usage?.event_status === "upcoming" ? (
+              {isUpcomingEvent ? (
                 <>
                   <Clock className="w-5 h-5 md:w-6 md:h-6 animate-pulse" />
                   CHƯA MỞ
                 </>
-              ) : usage?.event_status === "ended" ? (
+              ) : isEndedEvent ? (
                 <>
                   <X className="w-5 h-5 md:w-6 md:h-6" />
                   ĐÃ KẾT THÚC
@@ -2241,20 +2261,24 @@ export default function FlashcardPlayerPage() {
               )}
             </button>
 
-            {!usage?.can_play && usage && !usage.event_status && (
-              <div className="bg-rose-50 p-5 rounded-2xl border border-rose-100 animate-pulse">
-                <p className="text-rose-600 font-black text-xs md:text-sm mb-1 uppercase tracking-widest">
-                  Làm mới sau
-                </p>
-                <p className="text-2xl md:text-3xl font-black text-rose-700 tabular-nums">
-                  {countdown}
-                </p>
-              </div>
-            )}
+            {!usage?.can_play &&
+              usage &&
+              !isUpcomingEvent &&
+              !isEndedEvent &&
+              usage?.reset_at && (
+                <div className="bg-rose-50 p-5 rounded-2xl border border-rose-100 animate-pulse">
+                  <p className="text-rose-600 font-black text-xs md:text-sm mb-1 uppercase tracking-widest">
+                    Làm mới sau
+                  </p>
+                  <p className="text-2xl md:text-3xl font-black text-rose-700 tabular-nums">
+                    {countdown}
+                  </p>
+                </div>
+              )}
 
             {usage?.can_play &&
               usage?.daily_limit > 0 &&
-              usage?.remaining_attempts <= 10000 && (
+              !isUnlimitedAttempts && (
                 <p className="text-[11px] md:text-xs font-bold text-slate-400 uppercase tracking-widest">
                   Làm mới lúc {usage.reset_time || "7:00"} sáng mỗi ngày (Giờ
                   VN)
@@ -2359,6 +2383,7 @@ export default function FlashcardPlayerPage() {
         {renderErrorModal()}
       </div>
     );
+  }
 
   if (gameState === "finished") {
     const isPerfectScore =
@@ -2371,6 +2396,7 @@ export default function FlashcardPlayerPage() {
       usage === null ||
       (usage.can_play &&
         usage.event_status !== "upcoming" &&
+        usage.event_status !== "not_started" &&
         usage.event_status !== "ended");
 
     return (

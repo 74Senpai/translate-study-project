@@ -381,23 +381,24 @@ class DynamicGenerator:
             except Exception as e:
                 logger.debug(f"Error processing user_word_statistics result: {e}")
 
-        # 3. Batch query: Lấy senses & word_id & trạng thái xác thực nhanh chóng cho toàn bộ từ
-        # 3.1 Tìm word_id và trạng thái validation còn thiếu
+        # 3. Batch query: Lấy senses & word_id & trạng thái xác thực nhanh chóng (chunk 150 + song song)
         missing_meta_texts = [w["word"].lower() for w in words_data if not w.get("word_id") or w.get("validation_status") == "unverified"]
         word_meta_map = {}
         if missing_meta_texts and supabase_client:
             try:
-                for i in range(0, len(missing_meta_texts), 50):
-                    chunk = missing_meta_texts[i:i + 50]
+                def _fetch_words_chunk(chunk):
                     query = supabase_client.table("words").select("id, word_text, is_validated, validation_status, has_meaning")
-                    if hasattr(query, "in_"):
-                        w_res = query.in_("word_text", chunk).execute()
-                    else:
-                        w_res = query.execute()
+                    has_in = hasattr(query, "in_")
+                    res = query.in_("word_text", chunk).execute() if has_in else query.execute()
+                    return res, has_in, chunk
+
+                chunks = [missing_meta_texts[i:i + 150] for i in range(0, len(missing_meta_texts), 150)]
+                chunk_results = await asyncio.gather(*[asyncio.to_thread(_fetch_words_chunk, ch) for ch in chunks])
+                for w_res, has_in, ch in chunk_results:
                     if w_res and w_res.data:
                         for row in w_res.data:
                             wtxt = row.get("word_text", "").lower()
-                            if not hasattr(query, "in_") and wtxt not in chunk:
+                            if not has_in and wtxt not in ch:
                                 continue
                             word_meta_map[wtxt] = row
             except Exception as e:
@@ -414,7 +415,6 @@ class DynamicGenerator:
                 val_status = str(meta.get("validation_status") or "unverified").lower()
                 has_m = meta.get("has_meaning")
 
-                # Bỏ qua từ không hợp lệ
                 if val_status in ("no_meaning", "invalid") or has_m is False:
                     continue
 
@@ -422,7 +422,6 @@ class DynamicGenerator:
                 item["validation_status"] = "verified" if is_val else val_status
                 item["has_meaning"] = has_m
             else:
-                # Nếu từ đã có validation_status là invalid/no_meaning thì bỏ qua
                 if item.get("validation_status") in ("no_meaning", "invalid") or item.get("has_meaning") is False:
                     continue
             valid_words_data.append(item)
@@ -430,27 +429,27 @@ class DynamicGenerator:
 
         all_word_ids = [w["word_id"] for w in words_data if w.get("word_id")]
 
-        # 3.2 Batch query lấy senses
+        # 3.2 Batch query lấy senses song song
         senses_by_word_id = {}
         if all_word_ids and supabase_client:
             try:
-                for i in range(0, len(all_word_ids), 50):
-                    chunk = all_word_ids[i:i + 50]
+                def _fetch_senses_chunk(chunk):
                     query = supabase_client.table("senses").select(
                         "id, word_id, meaning_vi, ipa, definition_en, definition_vi, example_en"
                     )
-                    if hasattr(query, "in_"):
-                        s_res = query.in_("word_id", chunk).execute()
-                    else:
-                        s_res = query.execute()
+                    has_in = hasattr(query, "in_")
+                    res = query.in_("word_id", chunk).execute() if has_in else query.execute()
+                    return res, has_in, chunk
+
+                chunks = [all_word_ids[i:i + 150] for i in range(0, len(all_word_ids), 150)]
+                chunk_results = await asyncio.gather(*[asyncio.to_thread(_fetch_senses_chunk, ch) for ch in chunks])
+                for s_res, has_in, ch in chunk_results:
                     if s_res and s_res.data:
                         for s in s_res.data:
                             wid = s.get("word_id")
-                            if not hasattr(query, "in_") and wid not in chunk:
+                            if not has_in and wid not in ch:
                                 continue
-                            if wid not in senses_by_word_id:
-                                senses_by_word_id[wid] = []
-                            senses_by_word_id[wid].append(s)
+                            senses_by_word_id.setdefault(wid, []).append(s)
             except Exception as e:
                 logger.debug(f"Batch fetch senses error: {e}")
 
@@ -465,23 +464,25 @@ class DynamicGenerator:
                 item["sense_id"] = best_sense.get("id")
                 all_sense_ids.append(best_sense.get("id"))
 
-        # 3.3 Batch query lấy user_sense_progress (Điểm thông thạo & Leitner Box)
+        # 3.3 Batch query lấy user_sense_progress song song
         progress_by_sense_id = {}
         if all_sense_ids and supabase_client:
             try:
-                for i in range(0, len(all_sense_ids), 50):
-                    chunk = all_sense_ids[i:i + 50]
+                def _fetch_progress_chunk(chunk):
                     query = supabase_client.table("user_sense_progress").select(
                         "sense_id, mastery_score, current_repetition_id, next_review, wrong_count"
                     ).eq("user_id", user_id)
-                    if hasattr(query, "in_"):
-                        p_res = query.in_("sense_id", chunk).execute()
-                    else:
-                        p_res = query.execute()
+                    has_in = hasattr(query, "in_")
+                    res = query.in_("sense_id", chunk).execute() if has_in else query.execute()
+                    return res, has_in, chunk
+
+                chunks = [all_sense_ids[i:i + 150] for i in range(0, len(all_sense_ids), 150)]
+                chunk_results = await asyncio.gather(*[asyncio.to_thread(_fetch_progress_chunk, ch) for ch in chunks])
+                for p_res, has_in, ch in chunk_results:
                     if p_res and p_res.data:
                         for p in p_res.data:
                             sid = p.get("sense_id")
-                            if not hasattr(query, "in_") and sid not in chunk:
+                            if not has_in and sid not in ch:
                                 continue
                             progress_by_sense_id[sid] = p
             except Exception as e:
@@ -575,11 +576,13 @@ class DynamicGenerator:
         # Nếu danh sách distractors ít hơn 6, lấy thêm từ senses hệ thống để trắc nghiệm luôn đủ 4 đáp án
         if len(available_meanings) < 6 and supabase_client:
             try:
-                query = supabase_client.table("senses").select("meaning_vi")
-                if hasattr(query, "not_"):
-                    extra_res = query.not_.is_("meaning_vi", "null").limit(50).execute()
-                else:
-                    extra_res = query.limit(50).execute()
+                def _fetch_extra_meanings():
+                    query = supabase_client.table("senses").select("meaning_vi")
+                    if hasattr(query, "not_"):
+                        return query.not_.is_("meaning_vi", "null").limit(30).execute()
+                    return query.limit(30).execute()
+
+                extra_res = await asyncio.to_thread(_fetch_extra_meanings)
                 if extra_res and extra_res.data:
                     for row in extra_res.data:
                         m_txt = str(row.get("meaning_vi") or "").strip()
@@ -690,35 +693,39 @@ class DynamicGenerator:
         total_cards = settings.total_cards or 20
         allowed_types = settings.allowed_task_types or ["choice", "fill", "complete"]
 
-        # Resolve mapping loop_id <-> loop_order
+        # Resolve mapping loop_id <-> loop_order & fetch user_sense_progress concurrently
         loop_id_to_order: Dict[Any, int] = {}
-        if supabase_client:
-            try:
-                loops_res = supabase_client.table("repetition_loops").select("id, loop_order").order("loop_order").execute()
-                if loops_res and loops_res.data:
-                    loop_id_to_order = {l["id"]: l["loop_order"] for l in loops_res.data if l.get("loop_order") and l.get("id")}
-            except Exception as e:
-                logger.warning(f"Could not load repetition_loops for box mapping: {e}")
-
         target_boxes = [box_number] if isinstance(box_number, int) else list(box_number)
 
-        # Get all sense_ids for words in the requested box that are due for review (next_review <= now)
         words_in_box = []
         if supabase_client:
             try:
-                now = datetime.now(timezone.utc)
-                prog_res = supabase_client.table("user_sense_progress").select(
-                    "sense_id, mastery_score, current_repetition_id, next_review, wrong_count"
-                ).eq("user_id", user_id).execute()
+                def _fetch_loops():
+                    return supabase_client.table("repetition_loops").select("id, loop_order").order("loop_order").execute()
 
+                def _fetch_prog():
+                    return supabase_client.table("user_sense_progress").select(
+                        "sense_id, mastery_score, current_repetition_id, next_review, wrong_count"
+                    ).eq("user_id", user_id).execute()
+
+                loops_res, prog_res = await asyncio.gather(
+                    asyncio.to_thread(_fetch_loops),
+                    asyncio.to_thread(_fetch_prog),
+                    return_exceptions=True,
+                )
+                if not isinstance(loops_res, Exception) and loops_res and loops_res.data:
+                    loop_id_to_order = {l["id"]: l["loop_order"] for l in loops_res.data if l.get("loop_order") and l.get("id")}
+                if isinstance(prog_res, Exception):
+                    prog_res = None
+
+                now = datetime.now(timezone.utc)
                 eligible_progress = []
-                for p in (prog_res.data or []):
+                for p in ((prog_res.data if prog_res else None) or []):
                     raw_rep = p.get("current_repetition_id") or 1
                     box_num = loop_id_to_order.get(raw_rep, raw_rep)
                     if box_num not in target_boxes:
                         continue
 
-                    # Kiểm tra next_review: nếu ngày next review là ngày hiện tại hoặc ngày nhỏ hơn hiện tại thì có thể review
                     next_review_str = p.get("next_review")
                     is_due = True
                     if next_review_str:
@@ -739,33 +746,39 @@ class DynamicGenerator:
                     sense_ids = [p["sense_id"] for p in eligible_progress]
                     progress_map = {p["sense_id"]: p for p in eligible_progress}
 
-                    # Fetch senses for these sense_ids
-                    s_query = supabase_client.table("senses").select(
-                        "id, word_id, meaning_vi, ipa, definition_en, definition_vi, example_en"
-                    )
-                    if hasattr(s_query, "in_"):
-                        senses_res = s_query.in_("id", sense_ids).execute()
-                    else:
-                        senses_res = s_query.execute()
+                    def _fetch_senses():
+                        s_query = supabase_client.table("senses").select(
+                            "id, word_id, meaning_vi, ipa, definition_en, definition_vi, example_en"
+                        )
+                        has_in = hasattr(s_query, "in_")
+                        res = s_query.in_("id", sense_ids[:200]).execute() if has_in else s_query.execute()
+                        return res, has_in
 
-                    if senses_res and senses_res.data:
-                        raw_senses = [s for s in senses_res.data if (hasattr(s_query, "in_") or s.get("id") in sense_ids)]
-                        word_ids = [s["word_id"] for s in raw_senses if s.get("word_id")]
-
-                        # Fetch word texts and validation metadata
-                        w_query = supabase_client.table("words").select("id, word_text, is_validated, validation_status, has_meaning")
-                        if hasattr(w_query, "in_"):
-                            words_res = w_query.in_("id", word_ids).execute()
-                        else:
-                            words_res = w_query.execute()
-                        word_obj_map = {}
-                        if words_res and words_res.data:
-                            word_obj_map = {w["id"]: w for w in words_res.data if (hasattr(w_query, "in_") or w.get("id") in word_ids)}
-
-                        # Fetch user statistics for context
-                        stat_res = supabase_client.table("user_word_statistics").select(
+                    def _fetch_stats():
+                        return supabase_client.table("user_word_statistics").select(
                             "word, encountered_count, translated_count"
                         ).eq("user_id", user_id).execute()
+
+                    (senses_res, s_has_in), stat_res = await asyncio.gather(
+                        asyncio.to_thread(_fetch_senses),
+                        asyncio.to_thread(_fetch_stats),
+                    )
+
+                    if senses_res and senses_res.data:
+                        raw_senses = [s for s in senses_res.data if (s_has_in or s.get("id") in sense_ids)]
+                        word_ids = list({s["word_id"] for s in raw_senses if s.get("word_id")})
+
+                        def _fetch_words():
+                            w_query = supabase_client.table("words").select("id, word_text, is_validated, validation_status, has_meaning")
+                            has_in = hasattr(w_query, "in_")
+                            res = w_query.in_("id", word_ids).execute() if has_in else w_query.execute()
+                            return res, has_in
+
+                        words_res, w_has_in = await asyncio.to_thread(_fetch_words)
+                        word_obj_map = {}
+                        if words_res and words_res.data:
+                            word_obj_map = {w["id"]: w for w in words_res.data if (w_has_in or w.get("id") in word_ids)}
+
                         stat_map = {}
                         if stat_res and stat_res.data:
                             stat_map = {s["word"].lower(): s for s in stat_res.data}
@@ -921,9 +934,12 @@ class DynamicGenerator:
 
         if supabase_client:
             try:
-                senses_res = supabase_client.table("senses").select(
-                    "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text, is_validated, validation_status, has_meaning)"
-                ).limit(100).execute()
+                fetch_limit = min(120, max(total_cards * 2, 40))
+                senses_res = await asyncio.to_thread(
+                    lambda: supabase_client.table("senses").select(
+                        "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text, is_validated, validation_status, has_meaning)"
+                    ).limit(fetch_limit).execute()
+                )
                 if senses_res and senses_res.data:
                     for row in senses_res.data:
                         w_obj = row.get("words") or {}

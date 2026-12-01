@@ -223,6 +223,10 @@ export default function FlashcardEditor() {
     try {
       const { data } = await axiosInstance.get(`/flashcards/${id}`);
       // Ensure data settings exists and has all required properties
+      const isDyn =
+        data.is_dynamic ??
+        (data.set_type === "user_dynamic" || data.set_type === "system_dynamic");
+      data.is_dynamic = isDyn;
       if (data.settings) {
         if (!data.settings.reset_time) {
           data.settings.reset_time = "07:00";
@@ -232,6 +236,9 @@ export default function FlashcardEditor() {
         }
         if (!data.settings.time_limit_mode) {
           data.settings.time_limit_mode = "per_card";
+        }
+        if (data.settings.total_cards == null) {
+          data.settings.total_cards = 20;
         }
       } else {
         data.settings = {
@@ -891,10 +898,15 @@ export default function FlashcardEditor() {
     try {
       setSaving(true);
       // Ensure per_card_timer and time_limit_mode are always set
+      const parsedTotalCards = Math.max(
+        1,
+        parseInt(setInfo.settings?.total_cards, 10) || 20,
+      );
       const payload = {
         ...setInfo,
         settings: {
           ...setInfo.settings,
+          total_cards: parsedTotalCards,
           per_card_timer: setInfo.settings?.per_card_timer ?? 15,
           time_limit_mode: setInfo.settings?.time_limit_mode ?? "per_card",
         },
@@ -1218,20 +1230,31 @@ export default function FlashcardEditor() {
                   </span>
                   <input
                     type="number"
-                    value={setInfo.settings?.total_cards ?? 0}
+                    min="1"
+                    value={setInfo.settings?.total_cards ?? ""}
                     onChange={(e) => {
-                      if (setInfo.is_dynamic) {
+                      const raw = e.target.value;
+                      setSetInfo({
+                        ...setInfo,
+                        settings: {
+                          ...setInfo.settings,
+                          total_cards:
+                            raw === "" ? "" : Math.max(1, parseInt(raw, 10) || 1),
+                        },
+                      });
+                    }}
+                    onBlur={() => {
+                      if (!setInfo.settings?.total_cards) {
                         setSetInfo({
                           ...setInfo,
                           settings: {
                             ...setInfo.settings,
-                            total_cards: parseInt(e.target.value) || 0,
+                            total_cards: 20,
                           },
                         });
                       }
                     }}
-                    readOnly={!setInfo.is_dynamic}
-                    className={`w-full bg-transparent border-none outline-none font-black text-xl ${!setInfo.is_dynamic ? "text-slate-400 cursor-not-allowed" : "text-slate-800"}`}
+                    className="w-full bg-transparent border-none outline-none font-black text-xl text-slate-800"
                   />
                 </div>
               </div>

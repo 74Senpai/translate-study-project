@@ -1,9 +1,12 @@
 import asyncio
+import random
 import uuid
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Union
 from fastapi import HTTPException
 from loguru import logger
+
+from src.core.datetime import parse_reset_time_to_utc
 
 from src.flashcard.models.flashcard_models import (
     FlashcardSetCreate,
@@ -222,24 +225,36 @@ class FlashcardService:
 
     async def get_usage(self, set_id: str, user_id: Optional[str] = None) -> Dict[str, Any]:
         """Kiểm tra lượt chơi trong ngày và lịch sự kiện."""
-        card_set = await self.repo.get_set_by_id(set_id)
+        if hasattr(self.repo, "get_set_settings"):
+            card_set = await self.repo.get_set_settings(set_id)
+        else:
+            card_set = await self.repo.get_set_by_id(set_id)
         if not card_set:
             raise HTTPException(status_code=404, detail="Không tìm thấy bộ thẻ.")
 
         settings = card_set.get("settings") or {}
-        daily_limit = settings.get("daily_limit", 5)
-        reset_time = settings.get("reset_time", "07:00")
+        daily_limit = int(settings.get("daily_limit", 5) or 0)
+        reset_time = settings.get("reset_time", "07:00") or "07:00"
         event_start_at = settings.get("event_start_at")
         event_end_at = settings.get("event_end_at")
 
         if not user_id:
+            event_status = FlashcardRepository.evaluate_event_status(event_start_at, event_end_at)
+            _, reset_at_utc = parse_reset_time_to_utc(reset_time)
+            is_unlimited = daily_limit <= 0
+            remaining = 999999 if is_unlimited else daily_limit
             return {
-                "can_play": daily_limit == 0,
+                "can_play": (event_status == "active") and is_unlimited,
+                "require_login": (event_status == "active") and (daily_limit > 0),
                 "daily_limit": daily_limit,
                 "used_today": 0,
-                "remaining": 9999 if daily_limit == 0 else daily_limit,
-                "event_status": "active",
-                "reset_time": reset_time
+                "remaining": remaining,
+                "remaining_attempts": remaining,
+                "event_status": event_status,
+                "event_start_at": event_start_at,
+                "event_end_at": event_end_at,
+                "reset_time": reset_time,
+                "reset_at": reset_at_utc.isoformat(),
             }
 
         usage = await self.repo.get_user_usage(
@@ -275,7 +290,8 @@ class FlashcardService:
         settings_dict = card_set.get("settings") or {}
         settings = FlashcardSettings(**settings_dict)
 
-        # 1. Kiểm tra giới hạn chơi trong ngày và khung giờ
+        # 1. Kiểm tra giới hạn chơi trong ngày và khung giờ (chưa tăng lượt cho tới khi chắc chắn có thẻ)
+        usage: Optional[Dict[str, Any]] = None
         if not is_guest and user_id:
             usage = await self.repo.get_user_usage(
                 user_id=user_id,
@@ -286,17 +302,15 @@ class FlashcardService:
                 event_end_at=settings.event_end_at
             )
             if not usage["can_play"]:
-                if usage["event_status"] == "not_started":
+                if usage.get("event_status") in ("not_started", "upcoming"):
                     raise HTTPException(status_code=400, detail="Bộ thẻ này chưa tới thời gian mở.")
-                elif usage["event_status"] == "ended":
+                elif usage.get("event_status") == "ended":
                     raise HTTPException(status_code=400, detail="Bộ thẻ này đã kết thúc thời gian mở.")
                 else:
                     raise HTTPException(
                         status_code=429,
                         detail=f"Bạn đã đạt giới hạn {settings.daily_limit} lượt làm hôm nay. Lượt chơi sẽ làm mới lúc {settings.reset_time}."
                     )
-            # Tăng số lượt chơi
-            await self.repo.increment_usage(user_id=user_id, set_id=set_id, reset_time_str=settings.reset_time)
         elif is_guest and settings.daily_limit > 0:
             raise HTTPException(status_code=401, detail="Bộ thẻ này yêu cầu đăng nhập để ghi nhận tiến độ học tập.")
 
@@ -304,6 +318,7 @@ class FlashcardService:
         set_type = card_set.get("set_type", "manual")
         is_dynamic = set_type in ("user_dynamic", "system_dynamic") or card_set.get("is_dynamic", False)
         cards: List[FlashcardCard] = []
+        prof_map: Optional[Dict[str, Dict[str, Any]]] = None
 
         if set_type == "user_dynamic" and user_id:
             cards = await DynamicGenerator.generate_user_dynamic_cards(
@@ -317,7 +332,7 @@ class FlashcardService:
                 supabase_client=self.repo.supabase
             )
         else:
-            # Manual hoặc AI-gen: lấy thẻ có sẵn trong bộ
+            # Manual hoặc AI-gen: lấy thẻ có sẵn trong bộ và áp dụng settings.total_cards
             raw_cards = [dict(c) for c in (card_set.get("cards") or [])]
             available_meanings = list(dict.fromkeys(
                 str(c.get("meaning") or "").strip()
@@ -410,25 +425,46 @@ class FlashcardService:
                 card_data["tasks"] = tasks
                 cards.append(FlashcardCard(**card_data))
 
+            # Giới hạn đúng số thẻ mỗi lần chơi (settings.total_cards)
+            session_limit = max(1, int(settings.total_cards or 20))
+            if len(cards) > session_limit:
+                if user_id and hasattr(self.repo, "get_batch_user_word_proficiency"):
+                    candidate_cards = (
+                        cards if len(cards) <= 200
+                        else random.sample(cards, min(len(cards), max(session_limit * 3, 100)))
+                    )
+                    prof_map = await self.repo.get_batch_user_word_proficiency(
+                        user_id, [c.word for c in candidate_cards if c.word]
+                    )
+                    candidate_cards.sort(
+                        key=lambda c: (
+                            float(prof_map.get(c.word.strip().lower(), {}).get("proficiency", 0.0)),
+                            int(prof_map.get(c.word.strip().lower(), {}).get("attempts", 0)),
+                            random.random(),
+                        )
+                    )
+                    cards = candidate_cards[:session_limit]
+                else:
+                    cards = random.sample(cards, session_limit)
+
         if not cards:
             raise HTTPException(status_code=400, detail="Bộ thẻ hiện chưa có từ vựng nào để luyện tập.")
 
         # 3. Đồng bộ điểm thông thạo & ghi nhận từ tiếng Anh theo Spec Mục 4
         if user_id:
-            # Ghi nhận từ vựng trong background để không làm chậm khởi động bài học
             target_words = [c.word for c in cards if c.word]
             asyncio.create_task(self._record_words_background(user_id, target_words))
 
-            # Batch fetch điểm thông thạo & Leitner box tối ưu tốc độ tải
-            if hasattr(self.repo, "get_batch_user_word_proficiency"):
-                prof_map = await self.repo.get_batch_user_word_proficiency(user_id, target_words)
-            else:
-                prof_map = {}
-                for tw in target_words:
-                    try:
-                        prof_map[tw.strip().lower()] = await self.repo.get_user_word_proficiency(user_id, tw)
-                    except Exception:
-                        pass
+            if prof_map is None:
+                if hasattr(self.repo, "get_batch_user_word_proficiency"):
+                    prof_map = await self.repo.get_batch_user_word_proficiency(user_id, target_words)
+                else:
+                    prof_map = {}
+                    for tw in target_words:
+                        try:
+                            prof_map[tw.strip().lower()] = await self.repo.get_user_word_proficiency(user_id, tw)
+                        except Exception:
+                            pass
 
             for card in cards:
                 clean_w = card.word.strip().lower()
@@ -438,7 +474,6 @@ class FlashcardService:
                 card.leitner_box = prof_data.get("leitner_box", 1)
 
         # Sau khi có proficiency, backend quyết định task type & sinh câu hỏi cho tất cả cards
-        # (bao gồm cả manual/AI cards chưa có selected_task_type)
         settings_allowed = list(settings.allowed_task_types or ["choice", "fill", "complete"])
         for card in cards:
             if not card.selected_task_type:
@@ -451,7 +486,6 @@ class FlashcardService:
                     has_context=has_ctx,
                     has_definition_en=has_def,
                 )
-            # Với dạng viết từ hoặc hoàn thành từ: Luôn build câu hỏi có kèm nghĩa của từ
             is_write_or_complete = card.selected_task_type in (
                 "fill", "complete", "listen_write", "def_write"
             )
@@ -465,10 +499,7 @@ class FlashcardService:
                     definition_vi=card.definition_vi,
                 )
 
-        # Dịch định nghĩa (definition_en -> definition_vi) cho các thẻ chưa có nghĩa tiếng Việt
-        await self._ensure_cards_vietnamese_definitions(cards, set_type=set_type)
-
-        # 4. Khởi tạo session trong Supabase
+        # 4. Chạy song song: dịch definition_vi (nếu thiếu), tăng lượt chơi và lưu session
         session_id = f"sess_{uuid.uuid4().hex}"
         session_data = {
             "session_id": session_id,
@@ -480,7 +511,27 @@ class FlashcardService:
             "cards_count": len(cards),
             "started_at": datetime.now(timezone.utc).isoformat(),
         }
-        await self.repo.create_session(session_data)
+        concurrent_tasks = [
+            self._ensure_cards_vietnamese_definitions(cards, set_type=set_type),
+            self.repo.create_session(session_data),
+        ]
+        if not is_guest and user_id:
+            concurrent_tasks.append(
+                self.repo.increment_usage(user_id=user_id, set_id=set_id, reset_time_str=settings.reset_time)
+            )
+            if usage is not None:
+                is_unlimited = settings.daily_limit <= 0
+                new_used = int(usage.get("used_today", 0) or 0) + 1
+                new_rem = 999999 if is_unlimited else max(0, settings.daily_limit - new_used)
+                usage = {
+                    **usage,
+                    "used_today": new_used,
+                    "remaining": new_rem,
+                    "remaining_attempts": new_rem,
+                    "can_play": (usage.get("event_status", "active") == "active") and (is_unlimited or new_rem > 0),
+                }
+
+        await asyncio.gather(*concurrent_tasks)
 
         return FlashcardSessionStartResponse(
             session_id=session_id,
@@ -492,7 +543,7 @@ class FlashcardService:
             all_mastered=False,
             settings=settings,
             cards=cards,
-            usage=None
+            usage=usage
         )
 
     async def start_session_by_box(
@@ -522,9 +573,9 @@ class FlashcardService:
                 event_end_at=settings.event_end_at
             )
             if not usage["can_play"]:
-                if usage["event_status"] == "not_started":
+                if usage.get("event_status") in ("not_started", "upcoming"):
                     raise HTTPException(status_code=400, detail="Bộ thẻ này chưa tới thời gian mở.")
-                elif usage["event_status"] == "ended":
+                elif usage.get("event_status") == "ended":
                     raise HTTPException(status_code=400, detail="Bộ thẻ này đã kết thúc thời gian mở.")
 
         # 2. Sinh thẻ bài lọc theo box_number
@@ -543,14 +594,11 @@ class FlashcardService:
                 detail=f"Box {box_label} hiện chưa có từ vựng nào đến hạn ôn tập (next_review <= ngày hiện tại). Hãy luyện tập thêm hoặc quay lại khi tới hạn ôn tập nhé."
             )
 
-        # Dịch định nghĩa (definition_en -> definition_vi) cho các thẻ chưa có nghĩa tiếng Việt
-        await self._ensure_cards_vietnamese_definitions(cards, set_type=set_type)
-
         # 3. Ghi nhận từ vựng background
         target_words = [c.word for c in cards if c.word]
         asyncio.create_task(self._record_words_background(user_id, target_words))
 
-        # 4. Tạo session
+        # 4. Dịch định nghĩa và tạo session song song
         session_id = f"sess_{uuid.uuid4().hex}"
         session_data = {
             "session_id": session_id,
@@ -562,7 +610,10 @@ class FlashcardService:
             "cards_count": len(cards),
             "started_at": datetime.now(timezone.utc).isoformat(),
         }
-        await self.repo.create_session(session_data)
+        await asyncio.gather(
+            self._ensure_cards_vietnamese_definitions(cards, set_type=set_type),
+            self.repo.create_session(session_data),
+        )
 
         return FlashcardSessionStartResponse(
             session_id=session_id,
@@ -619,7 +670,14 @@ class FlashcardService:
         if not defs_to_translate and not words_missing_meaning:
             return
 
-        trans_map = await translate_definitions_batch(defs_to_translate + words_missing_meaning)
+        try:
+            trans_map = await asyncio.wait_for(
+                translate_definitions_batch(defs_to_translate + words_missing_meaning),
+                timeout=5.0,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("translate_definitions_batch timed out after 5s; continuing session start.")
+            return
         if not trans_map:
             return
 
@@ -688,38 +746,45 @@ class FlashcardService:
 
     # ── SUBMIT ANSWER & SRS UPDATE ───────────────────────────────────────────
 
+    async def _record_exposure_background(self, user_id: Optional[str], text: str, is_answer: bool = True):
+        try:
+            await self.repo.record_english_words_exposure(
+                user_id=user_id,
+                text=text,
+                is_answer=is_answer,
+            )
+        except Exception as e:
+            logger.debug(f"_record_exposure_background notice: {e}")
+
     async def submit_answer(
         self,
         req: SubmitAnswerRequest,
         user_id: Optional[str] = None
     ) -> SubmitAnswerResponse:
         """
-        Chấm điểm câu trả lời và cập nhật theo Mục 4 Specification:
-        - Đúng: +1..+10 điểm thông thạo (giảm dần theo thời gian trả lời).
-        - Sai: -1..-10 điểm thông thạo (tính theo số lần gặp, dịch và độ dài chữ tiếng Anh).
-        - Mỗi từ xuất hiện (câu hỏi/đáp án) ghi nhận vào kho user, tăng match_count.
-        - Tăng translated_count khi trả lời đúng.
-        - Tăng / reset Leitner Box theo nguyên lý SRS.
-        - Cập nhật Supabase user_sense_progress.
+        Chấm điểm câu trả lời và cập nhật theo Mục 4 Specification (tối ưu song song + background).
         """
-        # Validate word
         if not req.word or not req.word.strip():
             raise HTTPException(status_code=400, detail="Thiếu từ vựng cần chấm điểm.")
 
-        # 1. Ghi nhận từ tiếng Anh xuất hiện trong câu trả lời (tăng match_count theo spec mục 4)
+        # 1. Ghi nhận từ tiếng Anh xuất hiện ở background để không chặn phản hồi
         user_answer_str = str(req.user_answer) if req.user_answer is not None else ""
-        await self.repo.record_english_words_exposure(
-            user_id=user_id,
-            text=f"{req.word} {user_answer_str}",
-            is_answer=True
+        asyncio.create_task(
+            self._record_exposure_background(
+                user_id=user_id,
+                text=f"{req.word} {user_answer_str}",
+                is_answer=True,
+            )
         )
 
-        # 2. Tính điểm cộng hoặc điểm trừ
+        # 2. Tính điểm cộng hoặc điểm trừ & chạy song song các tác vụ DB
         points_earned = 0
         new_prof = 0.0
         leitner_box = 1
         bonus_toast = None
         word_stats = None
+        sess: Optional[Dict[str, Any]] = None
+        prof_update_res: Optional[Dict[str, Any]] = None
 
         time_limit = req.time_limit if req.time_limit and req.time_limit > 0 else 15.0
 
@@ -729,14 +794,44 @@ class FlashcardService:
                 time_limit=time_limit
             )
             feedback = "Chính xác! Làm rất tốt."
+
+            tasks = []
+            if user_id:
+                tasks.append(
+                    self.repo.update_user_word_proficiency(
+                        user_id=user_id,
+                        word=req.word,
+                        delta=points_earned,
+                        is_correct=True,
+                        sense_id=req.sense_id,
+                    )
+                )
+            if req.session_id:
+                tasks.append(self.repo.get_session(req.session_id))
+
+            if tasks:
+                results = await asyncio.gather(*tasks)
+                idx = 0
+                if user_id:
+                    prof_update_res = results[idx]
+                    idx += 1
+                if req.session_id:
+                    sess = results[idx]
         else:
-            # Lấy thông tin gặp/dịch từ request hoặc DB để tính penalty đúng theo spec
             encountered_count = req.encounter_count if req.encounter_count is not None else 0
             translated_count = req.translate_count if req.translate_count is not None else 0
 
             if user_id and encountered_count == 0 and translated_count == 0:
-                prof_data = await self.repo.get_user_word_proficiency(user_id, req.word)
+                if req.session_id:
+                    prof_data, sess = await asyncio.gather(
+                        self.repo.get_user_word_proficiency(user_id, req.word, sense_id=req.sense_id),
+                        self.repo.get_session(req.session_id),
+                    )
+                else:
+                    prof_data = await self.repo.get_user_word_proficiency(user_id, req.word, sense_id=req.sense_id)
                 encountered_count = prof_data.get("attempts", 0)
+            elif req.session_id:
+                sess = await self.repo.get_session(req.session_id)
 
             penalty = ScoringEngine.calculate_incorrect_penalty(
                 encountered_count=encountered_count,
@@ -746,19 +841,19 @@ class FlashcardService:
             points_earned = -int(round(penalty))
             feedback = f"Chưa chính xác. Hãy ghi nhớ từ '{req.word}' nhé!"
 
-        # 3. Cập nhật tiến trình Leitner & điểm thông thạo của từ
-        if user_id:
-            res = await self.repo.update_user_word_proficiency(
-                user_id=user_id,
-                word=req.word,
-                delta=points_earned,
-                is_correct=req.is_correct,
-                sense_id=req.sense_id
-            )
-            new_prof = res["proficiency"]
-            leitner_box = res["leitner_box"]
+            if user_id:
+                prof_update_res = await self.repo.update_user_word_proficiency(
+                    user_id=user_id,
+                    word=req.word,
+                    delta=points_earned,
+                    is_correct=False,
+                    sense_id=req.sense_id,
+                )
 
-            # Tăng translated_count khi trả lời đúng (spec mục 4: dịch nhiều → giảm penalty ít hơn)
+        if user_id and prof_update_res:
+            new_prof = prof_update_res["proficiency"]
+            leitner_box = prof_update_res["leitner_box"]
+
             if req.is_correct:
                 asyncio.create_task(
                     self.repo.increment_word_translate_count(user_id=user_id, word=req.word)
@@ -768,9 +863,9 @@ class FlashcardService:
                 "word": req.word,
                 "new_proficiency": new_prof,
                 "leitner_box": leitner_box,
-                "attempts": res.get("attempts", 0),
-                "correct_count": res.get("correct_count", 0),
-                "next_review": res.get("next_review"),
+                "attempts": prof_update_res.get("attempts", 0),
+                "correct_count": prof_update_res.get("correct_count", 0),
+                "next_review": prof_update_res.get("next_review"),
             }
 
             if new_prof >= 100:
@@ -786,16 +881,16 @@ class FlashcardService:
                     "message": f"Từ '{req.word}' đã đạt mức thành thạo {new_prof:.0f}/100!",
                 }
 
-        # 4. Cập nhật phiên học trong Supabase
+        # 4. Cập nhật phiên học trong background
         current_streak = 0
-        if req.session_id:
-            sess = await self.repo.get_session(req.session_id)
-            if sess:
-                current_streak = (sess.get("streak", 0) + 1) if req.is_correct else 0
-                await self.repo.update_session(req.session_id, {
+        if req.session_id and sess:
+            current_streak = (sess.get("streak", 0) + 1) if req.is_correct else 0
+            asyncio.create_task(
+                self.repo.update_session(req.session_id, {
                     "score": sess.get("score", 0) + max(0, points_earned),
                     "streak": current_streak
                 })
+            )
 
         return SubmitAnswerResponse(
             is_correct=req.is_correct,
@@ -979,7 +1074,10 @@ class FlashcardService:
 
     async def get_system_repetition_config(self) -> Dict[str, Any]:
         """Lấy cấu hình các box, kèm theo thống kê toàn hệ thống và các hàng đợi chuyển giao dành cho Admin."""
-        loops = await self.repo.get_repetition_loops()
+        loops, system_stats = await asyncio.gather(
+            self.repo.get_repetition_loops(),
+            self.repo.get_system_leitner_stats(),
+        )
         boxes = [int(l["day_repetition"]) for l in loops]
         loop_items = [
             RepetitionLoopItem(
@@ -991,7 +1089,6 @@ class FlashcardService:
             )
             for l in loops
         ]
-        system_stats = await self.repo.get_system_leitner_stats()
         return {
             "total_boxes": len(boxes),
             "boxes": boxes,

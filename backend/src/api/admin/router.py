@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from loguru import logger
 
-from src.core.supabase import get_system_client
-from src.middleware.auth import require_admin, ensure_role_in_db
+from src.core.supabase import get_system_client, get_pooled_system_client
+from src.middleware.auth import require_admin, ensure_role_in_db, invalidate_user_roles_cache
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -85,6 +85,7 @@ async def update_user_role(
         except Exception as e:
             logger.debug(f"Could not sync role to auth.users app_metadata: {e}")
 
+        invalidate_user_roles_cache(user_id)
         return {"message": "Role updated successfully", "user_id": user_id, "role": new_role}
     except HTTPException:
         raise
@@ -102,8 +103,7 @@ async def cleanup_dictionary(admin=Depends(require_admin)):
 @router.post("/flashcards/sessions/cleanup")
 async def admin_cleanup_sessions(admin=Depends(require_admin)):
     """Dọn dẹp sessions flashcard cũ hoặc đã hết hạn."""
-    from src.flashcard.services.flashcard_service import FlashcardService
-    service = FlashcardService()
+    from src.flashcard.routers.flashcard_router import service
     return await service.cleanup_old_sessions()
 
 
@@ -113,8 +113,7 @@ async def get_admin_repetition_config(admin=Depends(require_admin)):
     Lấy danh sách cấu hình các Box ghi nhớ Leitner và thống kê hàng đợi chuyển giao toàn hệ thống.
     Chỉ Admin mới có quyền truy cập.
     """
-    from src.flashcard.services.flashcard_service import FlashcardService
-    service = FlashcardService()
+    from src.flashcard.routers.flashcard_router import service
     return await service.get_system_repetition_config()
 
 
@@ -127,7 +126,7 @@ async def update_admin_repetition_config(
     Cập nhật cài đặt các Box ghi nhớ Leitner cho toàn bộ hệ thống.
     Chỉ Admin mới có quyền thay đổi.
     """
-    from src.flashcard.services.flashcard_service import FlashcardService
+    from src.flashcard.routers.flashcard_router import service
     from src.flashcard.models.flashcard_models import UpdateRepetitionScheduleRequest
 
     raw_boxes = data.get("boxes", [])
@@ -139,7 +138,6 @@ async def update_admin_repetition_config(
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Giá trị ngày của các box phải là số nguyên.")
 
-    service = FlashcardService()
     req = UpdateRepetitionScheduleRequest(boxes=clean_boxes)
     updated = await service.update_repetition_config(req)
     system_stats = await service.repo.get_system_leitner_stats()

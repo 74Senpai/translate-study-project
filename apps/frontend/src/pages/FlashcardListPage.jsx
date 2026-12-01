@@ -216,18 +216,31 @@ export default function FlashcardListPage() {
           set.description?.toLowerCase().includes(q),
       )
       .map((set) => {
+        const isDynamicSet =
+          set.is_dynamic ||
+          set.set_type === "user_dynamic" ||
+          set.set_type === "system_dynamic";
         const cards = set.cards || [];
-        const totalCards = cards.length;
-        const sessionCardCount = Math.min(
-          set.settings?.total_cards || 20,
-          totalCards,
-        );
+        const totalCards = isDynamicSet ? 0 : (set.card_count ?? cards.length);
+        const configuredPerPlay = set.settings?.total_cards || 20;
+        const sessionCardCount = isDynamicSet
+          ? configuredPerPlay
+          : totalCards > 0
+            ? Math.min(configuredPerPlay, totalCards)
+            : configuredPerPlay;
         const averageTimer =
-          totalCards > 0
-            ? cards.reduce((acc, card) => acc + (card.timer || 15), 0) /
-              totalCards
-            : 15;
-        const totalTimer = Math.round(averageTimer * sessionCardCount);
+          !isDynamicSet && cards.length > 0 && cards[0]?.timer
+            ? cards.reduce(
+                (acc, card) =>
+                  acc + (card.timer || set.settings?.per_card_timer || 15),
+                0,
+              ) / cards.length
+            : set.settings?.per_card_timer || 15;
+        const totalTimer =
+          set.settings?.time_limit_mode === "total" &&
+          set.settings?.total_time_limit
+            ? set.settings.total_time_limit
+            : Math.round(averageTimer * sessionCardCount);
         const formattedMaxTime =
           totalTimer >= 60
             ? `${Math.floor(totalTimer / 60)}m ${totalTimer % 60}s`
@@ -235,19 +248,30 @@ export default function FlashcardListPage() {
 
         return {
           ...set,
+          _isDynamic: isDynamicSet,
           _totalCards: totalCards,
+          _sessionCardCount: sessionCardCount,
           _formattedMaxTime: formattedMaxTime,
         };
       });
   }, [sets, searchQuery]);
 
+  const remainingAttempts =
+    usageData?.remaining_attempts ?? usageData?.remaining;
+  const isUpcomingEvent =
+    usageData?.event_status === "upcoming" ||
+    usageData?.event_status === "not_started";
+  const isEndedEvent = usageData?.event_status === "ended";
+  const isUnlimitedAttempts =
+    usageData?.daily_limit === 0 || (remainingAttempts ?? 0) > 10000;
+
   const isPlayBlocked =
     fetchingUsage ||
     usageData?.require_login ||
     usageData?.can_play === false ||
-    usageData?.remaining_attempts === 0 ||
-    usageData?.event_status === "upcoming" ||
-    usageData?.event_status === "ended";
+    remainingAttempts === 0 ||
+    isUpcomingEvent ||
+    isEndedEvent;
 
   return (
     <div className="max-w-7xl mx-auto p-5 md:p-8 font-sans min-h-screen flex flex-col">
@@ -378,11 +402,15 @@ export default function FlashcardListPage() {
                     <div className="flex flex-wrap items-center gap-4">
                       <div
                         className="flex items-center gap-1.5 text-slate-500"
-                        title="Tổng số thẻ"
+                        title="Số thẻ mỗi lượt chơi"
                       >
                         <BookOpen className="w-4 h-4 text-slate-400" />
                         <span className="text-xs font-black">
-                          {set._totalCards} thẻ
+                          {set._isDynamic
+                            ? `${set._sessionCardCount} thẻ/lượt`
+                            : set._sessionCardCount < set._totalCards
+                              ? `${set._sessionCardCount}/${set._totalCards} thẻ`
+                              : `${set._totalCards} thẻ`}
                         </span>
                       </div>
                       <div
@@ -497,20 +525,23 @@ export default function FlashcardListPage() {
                   <div className="flex items-center gap-2 mb-1">
                     <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-500" />
                     <span className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-wider">
-                      Số câu hỏi
+                      Thẻ mỗi lượt
                     </span>
                   </div>
                   <div className="text-base sm:text-xl font-black text-slate-800">
-                    {selectedSet.cards && selectedSet.cards.length > 0
-                      ? `${selectedSet.cards.length} thẻ`
-                      : `${selectedSet.settings?.total_cards || 20} thẻ/lượt`}
+                    {selectedSet._isDynamic
+                      ? `${selectedSet._sessionCardCount} thẻ/lượt`
+                      : selectedSet._totalCards > 0 &&
+                          selectedSet._sessionCardCount < selectedSet._totalCards
+                        ? `${selectedSet._sessionCardCount}/${selectedSet._totalCards} thẻ`
+                        : `${selectedSet._sessionCardCount} thẻ`}
                   </div>
                 </div>
                 <div className="p-3.5 sm:p-5 bg-slate-50 rounded-2xl border border-slate-100">
                   <div className="flex items-center gap-2 mb-1">
                     <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500" />
                     <span className="text-[10px] sm:text-xs font-black text-slate-400 uppercase tracking-wider">
-                      Lượt hôm nay
+                      Lượt còn lại
                     </span>
                   </div>
                   <div className="text-base sm:text-xl font-black text-slate-800">
@@ -521,14 +552,15 @@ export default function FlashcardListPage() {
                         <span className="text-sm sm:text-base text-amber-600">
                           Cần đăng nhập
                         </span>
-                      ) : usageData.daily_limit === 0 ||
-                        usageData.remaining_attempts > 10000 ? (
+                      ) : isUnlimitedAttempts ? (
                         "Vô hạn"
                       ) : (
-                        `${usageData.remaining_attempts}/${usageData.daily_limit}`
+                        `${remainingAttempts ?? 0}/${usageData.daily_limit}`
                       )
+                    ) : selectedSet.settings?.daily_limit === 0 ? (
+                      "Vô hạn"
                     ) : (
-                      "5 lượt/ngày"
+                      `${selectedSet.settings?.daily_limit ?? 5} lượt/ngày`
                     )}
                   </div>
                 </div>
@@ -713,10 +745,9 @@ export default function FlashcardListPage() {
               )}
 
               {!usageData?.require_login &&
-                (usageData?.remaining_attempts === 0 ||
-                  usageData?.can_play === false) &&
-                usageData?.event_status !== "upcoming" &&
-                usageData?.event_status !== "ended" && (
+                (remainingAttempts === 0 || usageData?.can_play === false) &&
+                !isUpcomingEvent &&
+                !isEndedEvent && (
                   <div className="p-3.5 sm:p-4 bg-rose-50 border border-rose-100 rounded-2xl flex items-start gap-3">
                     <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                     <div>
@@ -730,7 +761,7 @@ export default function FlashcardListPage() {
                   </div>
                 )}
 
-              {usageData?.event_status === "upcoming" && (
+              {isUpcomingEvent && (
                 <div className="p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-start gap-3">
                   <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                   <div>
@@ -738,17 +769,19 @@ export default function FlashcardListPage() {
                       Sự kiện sắp mở
                     </h4>
                     <p className="text-amber-700 text-xs font-semibold mt-1 m-0">
-                      Mở cửa lúc{" "}
-                      {new Date(usageData.event_start_at).toLocaleString(
-                        "vi-VN",
-                        { timeZone: "Asia/Ho_Chi_Minh" },
-                      )}
+                      {usageData?.event_start_at
+                        ? `Mở cửa lúc ${new Date(
+                            usageData.event_start_at,
+                          ).toLocaleString("vi-VN", {
+                            timeZone: "Asia/Ho_Chi_Minh",
+                          })}`
+                        : "Bộ thẻ chưa đến thời gian mở."}
                     </p>
                   </div>
                 </div>
               )}
 
-              {usageData?.event_status === "ended" && (
+              {isEndedEvent && (
                 <div className="p-3.5 sm:p-4 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                   <div>
@@ -756,11 +789,13 @@ export default function FlashcardListPage() {
                       Sự kiện đã kết thúc
                     </h4>
                     <p className="text-rose-600 text-xs font-semibold mt-1 m-0">
-                      Đã đóng vào{" "}
-                      {new Date(usageData.event_end_at).toLocaleString(
-                        "vi-VN",
-                        { timeZone: "Asia/Ho_Chi_Minh" },
-                      )}
+                      {usageData?.event_end_at
+                        ? `Đã đóng vào ${new Date(
+                            usageData.event_end_at,
+                          ).toLocaleString("vi-VN", {
+                            timeZone: "Asia/Ho_Chi_Minh",
+                          })}`
+                        : "Bộ thẻ đã kết thúc thời gian mở."}
                     </p>
                   </div>
                 </div>
@@ -814,12 +849,11 @@ export default function FlashcardListPage() {
                   <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
                   {fetchingUsage
                     ? "ĐANG KIỂM TRA..."
-                    : usageData?.event_status === "upcoming"
+                    : isUpcomingEvent
                       ? "CHƯA MỞ"
-                      : usageData?.event_status === "ended"
+                      : isEndedEvent
                         ? "ĐÃ KẾT THÚC"
-                        : usageData?.remaining_attempts === 0 ||
-                            usageData?.can_play === false
+                        : remainingAttempts === 0 || usageData?.can_play === false
                           ? "HẾT LƯỢT"
                           : selectedSet.set_type === "user_dynamic" &&
                               selectedBoxMode !== "default"

@@ -3,6 +3,7 @@ from loguru import logger
 from src.config import get_settings
 
 _client: Client | None = None
+_pooled_system_client: Client | None = None
 
 
 def get_supabase() -> Client:
@@ -43,3 +44,15 @@ def get_system_client() -> Client:
         persist_session=False
     )
     return create_client(settings.supabase_url, settings.supabase_service_key, options=options)
+
+
+def get_pooled_system_client() -> Client:
+    """
+    Returns a shared service-role Supabase client for table/RPC queries only.
+    Never call auth.sign_in_* or auth.set_session on this client to keep it unpolluted
+    while reusing HTTP/TLS connection pools across requests.
+    """
+    global _pooled_system_client
+    if _pooled_system_client is None:
+        _pooled_system_client = get_system_client()
+    return _pooled_system_client
