@@ -38,10 +38,14 @@ class WordEnrichService:
         self.client = client or get_system_client()
         self.ipa_service = get_ipa_service()
         self.engine_manager = engine_manager or get_translate_engine_manager()
-        self.vocab_service = vocab_service or VocabService(
-            engine_manager=self.engine_manager,
-            ipa_service=self.ipa_service,
-        )
+        if vocab_service is not None:
+            self.vocab_service = vocab_service
+        else:
+            from src.translate.routers.translate_router import get_vocab_service
+            from src.translate.services.translate_service import TranslateService
+            self.vocab_service = get_vocab_service(
+                translator=TranslateService(engine_manager=self.engine_manager)
+            )
 
     async def _translate_meaning(self, word: str) -> str:
         """Dịch nghĩa tiếng Việt súc tích cho từ vựng bằng TranslateEngineManager."""

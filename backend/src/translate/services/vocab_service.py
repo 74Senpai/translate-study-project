@@ -58,6 +58,7 @@ from nltk.wsd import lesk
 import asyncio
 
 from src.config import get_settings
+from src.core.nlp_models import get_shared_embedding_service, get_shared_spacy_model
 from src.core.nlp_resources import ensure_nltk_resource
 from src.translate.manager.translate_engine_manager import (
     TranslateEngineManager,
@@ -129,19 +130,14 @@ class VocabService:
         ipa_service: Optional[IpaService] = None,
     ):
         self.repo = repo or VocabRepository()
-        self.embedding_service = embedding_service or EmbeddingService(spacy_model=spacy_model)
+        self.embedding_service = embedding_service or get_shared_embedding_service(spacy_model=spacy_model)
         self.engine_manager = engine_manager or get_translate_engine_manager()
         self.ipa_service = ipa_service or get_ipa_service()
-        self.nlp = None
+        self.nlp = get_shared_spacy_model(spacy_model)
         # Per-instance embedding cache: avoids redundant encoding of repeated text
         # (context window, definition, sentence variants that share the same text).
-        # Using a plain dict bounded to 256 recent entries via _embed_cache_lru logic.
         self._embed_cache: Dict[str, object] = {}
-        self._embed_cache_max = 256
-        try:
-            self.nlp = spacy.load(spacy_model)
-        except Exception as e:
-            logger.warning(f"Could not load SpaCy model in VocabService: {e}")
+        self._embed_cache_max = 512
 
         for res_path, pkg in (
             ("corpora/wordnet", "wordnet"),
@@ -166,7 +162,7 @@ class VocabService:
         Cached wrapper around EmbeddingService.get_embedding.
         Avoids redundant encoding when the same text (context window, definition,
         sentence variants) is requested multiple times within a single WSD call.
-        Uses a simple bounded dict (LRU-eviction when full).
+        Uses a simple bounded dict (FIFO-eviction when full).
         """
         cached = self._embed_cache.get(text)
         if cached is not None:
@@ -178,6 +174,31 @@ class VocabService:
             del self._embed_cache[oldest_key]
         self._embed_cache[text] = vec
         return vec
+
+    def _warm_embedding_cache(self, texts: List[str]) -> None:
+        """Pre-encode a batch of missing texts into _embed_cache using get_embeddings_batch."""
+        if not texts:
+            return
+        missing: List[str] = []
+        seen = set()
+        for t in texts:
+            if not t or not t.strip() or t in self._embed_cache or t in seen:
+                continue
+            seen.add(t)
+            missing.append(t)
+        if not missing:
+            return
+
+        if hasattr(self.embedding_service, "get_embeddings_batch"):
+            vecs = self.embedding_service.get_embeddings_batch(missing)
+        else:
+            vecs = [self.embedding_service.get_embedding(t) for t in missing]
+
+        for t, vec in zip(missing, vecs):
+            if len(self._embed_cache) >= self._embed_cache_max:
+                oldest_key = next(iter(self._embed_cache))
+                del self._embed_cache[oldest_key]
+            self._embed_cache[t] = vec
 
     @staticmethod
     def _extract_synonyms_from_synset(
@@ -442,7 +463,13 @@ class VocabService:
                 all_tokens_text, token_idx, span_len, window_size
             )
 
-            # Pre-embed context window for M2, M4, M5 (cached; chỉ khi có ít nhất một phương thức cần dùng)
+            # Pre-embed context window + synset definitions in batch for M2, M4, M5
+            if w2 > 0 or w4 > 0 or w5 > 0:
+                warm_texts = [window_text]
+                if w4 > 0:
+                    warm_texts.extend((s.definition() or "") for s in synsets)
+                self._warm_embedding_cache(warm_texts)
+
             context_window_vec = (
                 self._get_embedding_cached(window_text)
                 if (w2 > 0 or w4 > 0 or w5 > 0) else None
@@ -539,6 +566,15 @@ class VocabService:
                                 var_ctx_tokens[relative_idx] = inflected
                             var_ctx_text = " ".join(var_ctx_tokens)
                             context_variants.append((var_ctx_text, s_lemma, inflected, syn_name))
+
+            # Batch-encode sentence & context variants before M1 and M2 scoring
+            variant_texts_to_warm: List[str] = []
+            if w1 > 0 and sentence_variants:
+                variant_texts_to_warm.extend(v[0] for v in sentence_variants)
+            if w2 > 0 and context_variants:
+                variant_texts_to_warm.extend(v[0] for v in context_variants)
+            if variant_texts_to_warm:
+                self._warm_embedding_cache(variant_texts_to_warm)
 
             # ── M1: Sentence Embedding Similarity Scoring (chỉ tính khi w1 > 0) ──
             m1_synonym_scores: List[Tuple[str, str, float]] = []
@@ -700,9 +736,17 @@ class VocabService:
 
             if not item.ipa:
                 item.ipa = self.ipa_service.get_ipa(item.word)
-            self.repo.save_vocab_item(item, user_id=user_id)
             saved_items.append(item)
+
+        if saved_items:
+            await asyncio.to_thread(self._save_vocab_items_sync, saved_items, user_id)
+
         return VocabAnalysisResponse(sentence=sentence_text, vocabularies=saved_items)
+
+    def _save_vocab_items_sync(self, items: List[VocabItem], user_id: Optional[str] = None) -> None:
+        """Persist extracted vocab items to Supabase in a worker thread without blocking the event loop."""
+        for item in items:
+            self.repo.save_vocab_item(item, user_id=user_id)
 
     # ── Context Window & 5-Method Helpers ─────────────────────────────────────
 
@@ -1541,7 +1585,7 @@ class VocabService:
             for (_, definition), items in grouped_requests.items()
         ]
 
-        # 1. Batch translation via manager — translate both base words and unique English definitions in 1 batch
+        # 1. Batch translation via manager — gộp từ gốc, định nghĩa EN và WSD probes toàn câu vào 1 batch duy nhất
         batch_translate_words = [
             translate_form_lookup.get((item.word.casefold(), definition), word)
             for item, word, definition in batch
@@ -1554,9 +1598,33 @@ class VocabService:
                 seen_defs.add(def_text)
                 unique_defs.append(def_text)
 
-        combined_texts = batch_translate_words + unique_defs
+        # Thu thập trước toàn bộ probes cho các từ có context_id để gộp chung 1 batch
+        probes_by_index: Dict[int, List[Tuple[str, str]]] = {}
+        unique_probes: List[str] = []
+        existing_in_batch = set(batch_translate_words) | set(unique_defs)
+        seen_probes = set(existing_in_batch)
+
+        for index, (item, word, definition) in enumerate(batch):
+            if not item.context_id:
+                continue
+            translate_form = translate_form_lookup.get((word.casefold(), definition), word)
+            p_list = self._build_vi_meaning_probes(
+                word=translate_form,
+                synset_name=item.context_id.removeprefix("ctx_wn_"),
+                definition=definition,
+                translated_sentence=translated_sentence,
+                pos_tag=item.pos or "",
+            )
+            probes_by_index[index] = p_list
+            for p_text, _ in p_list:
+                if p_text and p_text not in seen_probes:
+                    seen_probes.add(p_text)
+                    unique_probes.append(p_text)
+
+        combined_texts = batch_translate_words + unique_defs + unique_probes
         batch_meanings: List[List[str]] = [[] for _ in batch_translate_words]
         def_vi_map: Dict[str, str] = {}
+        trans_lookup: Dict[str, str] = {}
         if combined_texts:
             try:
                 combined_results = await self.engine_manager.translate_batch(
@@ -1564,6 +1632,10 @@ class VocabService:
                     texts=combined_texts,
                     target_lang="vi",
                 )
+                for src_txt, trans_txt in zip(combined_texts, combined_results or []):
+                    if trans_txt is not None:
+                        trans_lookup[src_txt] = trans_txt
+
                 word_results = combined_results[:len(batch_translate_words)] if combined_results else []
                 parsed_meanings: List[List[str]] = []
                 for term, res in zip(batch_translate_words, word_results):
@@ -1576,7 +1648,8 @@ class VocabService:
                     parsed_meanings.append([])
                 batch_meanings = parsed_meanings
 
-                def_results = combined_results[len(batch_translate_words):] if combined_results else []
+                def_end = len(batch_translate_words) + len(unique_defs)
+                def_results = combined_results[len(batch_translate_words):def_end] if combined_results else []
                 for src_def, trans_def in zip(unique_defs, def_results):
                     vi_def = clean_translated_definition(trans_def, src_def)
                     if vi_def:
@@ -1590,16 +1663,15 @@ class VocabService:
             meanings = []
 
             # 1. Ưu tiên hàng đầu: Nếu từ đã qua WSD và có sense cụ thể (context_id),
-            # lấy nghĩa tiếng Việt phản ánh đúng Sense đó thông qua synonym probes & definition
-            if item.context_id:
-                meanings = await self._get_vi_meanings(
-                    word=translate_form,
-                    synset_name=item.context_id.removeprefix("ctx_wn_"),
-                    best_substitutes=item.synonyms[:2],
-                    definition=definition,
-                    sentence_text=sentence_text,
+            # giải mã kết quả từ batch probes đã dịch sẵn ở trên
+            if item.context_id and index in probes_by_index:
+                p_list = probes_by_index[index]
+                p_translations = [trans_lookup.get(p_text, "") for p_text, _ in p_list]
+                meanings = self._extract_candidates_from_probe_results(
+                    clean_word=translate_form.strip().lower(),
+                    probe_items=p_list,
+                    translations=p_translations,
                     translated_sentence=translated_sentence,
-                    pos_tag=item.pos or "",
                 )
 
             # 2. Fallback: Nếu không có context_id hoặc WSD probe không ra nghĩa,
@@ -1630,87 +1702,55 @@ class VocabService:
                 if translated_def_vi and not getattr(grouped_item, "definition_vi", None):
                     grouped_item.definition_vi = translated_def_vi
 
-    async def _get_vi_meanings(
+    def _build_vi_meaning_probes(
         self,
         word: str,
         synset_name: str,
-        best_substitutes: List[str],
         definition: str = "",
-        sentence_text: str = "",
         translated_sentence: Optional[str] = None,
         pos_tag: str = "",
-    ) -> List[str]:
-        """
-        Build accurate Vietnamese meanings for the target word.
-        Strategy:
-        1. Sense-conditioned head word translation:
-           Translate f"{word}: {short_definition}" to extract the specific head word for this sense.
-        2. Alternative synset definitions:
-           Capture other senses of the word so that if the whole-sentence translation
-           points to one of them (e.g. bat animal vs bat club, seal animal vs stamp),
-           the correct contextual sense is promoted.
-        3. POS-aware direct word translation:
-           - VERB: query f"to {word}" and strip "để ", "tới ", "đến "
-           - ADJ: query f"very {word}" and strip "rất "
-        4. Direct translation of the word itself.
-        5. Batch all prompts into a single translation call for maximum speed and accuracy.
-        6. Contextual verification against translated_sentence:
-           Candidates that appear in the full sentence translation get highest priority!
-        """
-        candidates: List[str] = []
+    ) -> List[Tuple[str, str]]:
+        """Tạo danh sách (prompt, prompt_type) cho 1 từ để gom batch dịch nghĩa theo ngữ cảnh."""
         clean_word = word.strip().lower()
         if not clean_word:
             return []
 
-        prompts: List[str] = []
-        prompt_types: List[str] = []
+        probes: List[Tuple[str, str]] = []
 
-        # 1. Sense-conditioned translation when synset definition is available
         if definition:
             short_def = definition.split(";")[0].split(",")[0].strip()
-            prompts.append(f"{clean_word}: {short_def}")
-            prompt_types.append("sense")
+            probes.append((f"{clean_word}: {short_def}", "sense"))
 
-        # 2. Alternative synset definitions to capture distinct senses (e.g. bat animal vs club, seal animal vs stamp)
         if translated_sentence and len(clean_word.split()) == 1:
             try:
                 pos_map = {"NOUN": wn.NOUN, "VERB": wn.VERB, "ADJ": wn.ADJ, "ADV": wn.ADV}
                 wn_p = pos_map.get(pos_tag)
                 alt_synsets = wn.synsets(clean_word, pos=wn_p) if wn_p else wn.synsets(clean_word)
-                for s in alt_synsets[:10]:
+                for s in alt_synsets[:5]:
                     if synset_name and s.name() == synset_name:
                         continue
                     s_def = s.definition().split(";")[0].split(",")[0].strip()
-                    prompts.append(f"{clean_word}: {s_def}")
-                    prompt_types.append("alt")
+                    probes.append((f"{clean_word}: {s_def}", "alt"))
             except Exception as e:
                 logger.debug(f"Alt synsets gathering failed for '{word}': {e}")
 
-        # 3. POS-aware prompt
         if pos_tag == "VERB":
-            prompts.append(f"to {clean_word}")
-            prompt_types.append("pos_verb")
+            probes.append((f"to {clean_word}", "pos_verb"))
         elif pos_tag == "ADJ":
-            prompts.append(f"very {clean_word}")
-            prompt_types.append("pos_adj")
+            probes.append((f"very {clean_word}", "pos_adj"))
 
-        # 4. Direct word
-        prompts.append(clean_word)
-        prompt_types.append("direct")
+        probes.append((clean_word, "direct"))
+        return probes
 
-        # Execute batch translation
-        try:
-            translations = await self.engine_manager.translate_batch(
-                source="en",
-                texts=prompts,
-                target_lang="vi",
-            )
-        except Exception as e:
-            logger.debug(f"Batch translation failed in _get_vi_meanings for '{word}': {e}")
-            translations = []
-
-        # Extract heads / candidates from results
-        for p_type, trans in zip(prompt_types, translations):
+    def _extract_candidates_from_probe_results(
+        self,
+        clean_word: str,
+        probe_items: List[Tuple[str, str]],
+        translations: List[str],
+        translated_sentence: Optional[str] = None,
+    ) -> List[str]:
+        candidates: List[str] = []
+        for (_, p_type), trans in zip(probe_items, translations):
             if not trans:
                 continue
             res_lower = trans.strip().lower()
@@ -1736,14 +1776,51 @@ class VocabService:
                     if p and p != clean_word and len(p.split()) <= 3 and p not in candidates:
                         candidates.append(p)
 
-        # 5. Contextual verification against translated_sentence
         if candidates and translated_sentence:
             return self._verify_against_translation(candidates, translated_sentence)
-
         if candidates:
             return candidates[:3]
-
         return []
+
+    async def _get_vi_meanings(
+        self,
+        word: str,
+        synset_name: str,
+        best_substitutes: List[str],
+        definition: str = "",
+        sentence_text: str = "",
+        translated_sentence: Optional[str] = None,
+        pos_tag: str = "",
+    ) -> List[str]:
+        """Build accurate Vietnamese meanings for a single target word via batched probes."""
+        clean_word = word.strip().lower()
+        if not clean_word:
+            return []
+
+        probe_items = self._build_vi_meaning_probes(
+            word=clean_word,
+            synset_name=synset_name,
+            definition=definition,
+            translated_sentence=translated_sentence,
+            pos_tag=pos_tag,
+        )
+        prompts = [p for p, _ in probe_items]
+        try:
+            translations = await self.engine_manager.translate_batch(
+                source="en",
+                texts=prompts,
+                target_lang="vi",
+            )
+        except Exception as e:
+            logger.debug(f"Batch translation failed in _get_vi_meanings for '{word}': {e}")
+            translations = []
+
+        return self._extract_candidates_from_probe_results(
+            clean_word=clean_word,
+            probe_items=probe_items,
+            translations=translations,
+            translated_sentence=translated_sentence,
+        )
 
     def _verify_against_translation(
         self,

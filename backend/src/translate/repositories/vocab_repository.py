@@ -1,3 +1,4 @@
+from collections import OrderedDict
 from typing import Dict, List, Optional, Any
 from loguru import logger
 from src.translate.models.vocab_model import VocabItem
@@ -8,20 +9,30 @@ class VocabRepository:
     """
     Repository for storing and extracting vocabulary items and context entries.
     Persists words, senses, and user vocabularies to Supabase PostgreSQL,
-    with an in-memory cache as fallback.
+    with a bounded LRU in-memory cache as fallback.
     """
 
-    def __init__(self, db=None, supabase_repo: Optional[SupabaseVocabRepository] = None):
+    def __init__(
+        self,
+        db=None,
+        supabase_repo: Optional[SupabaseVocabRepository] = None,
+        max_cache_size: int = 512,
+    ):
         self.db = db
         self.supabase_repo = supabase_repo or SupabaseVocabRepository()
-        # Fallback in-memory store keyed by word and context_id
-        self._store: Dict[str, VocabItem] = {}
+        self.max_cache_size = max(16, int(max_cache_size))
+        # Bounded LRU in-memory store keyed by word and context_id
+        self._store: OrderedDict[str, VocabItem] = OrderedDict()
 
     def save_vocab_item(self, item: VocabItem, user_id: Optional[str] = None) -> VocabItem:
         # Capture stable WordNet sense_id BEFORE it can be overwritten by DB UUID after save
         stable_sense_id = item.sense_id or item.context_id
         key = f"{item.word.lower().strip()}_{stable_sense_id}"
+        if key in self._store:
+            self._store.move_to_end(key)
         self._store[key] = item
+        while len(self._store) > self.max_cache_size:
+            self._store.popitem(last=False)
 
         try:
             res = self.supabase_repo.save_translation_vocab_item(item, user_id=user_id)
@@ -40,6 +51,8 @@ class VocabRepository:
 
     def get_vocab_item(self, word: str, context_id: str) -> Optional[VocabItem]:
         key = f"{word.lower().strip()}_{context_id}"
+        if key in self._store:
+            self._store.move_to_end(key)
         return self._store.get(key)
 
     def list_all_vocab(self) -> List[VocabItem]:
