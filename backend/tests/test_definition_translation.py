@@ -314,7 +314,13 @@ async def test_flashcard_start_session_translates_missing_definition_vi_and_pers
 
     with patch("src.shared.translate.definition_translator.get_translate_engine_manager", return_value=fake_manager):
         resp = await service.start_session("set-1", user_id="user-1")
-        await asyncio.sleep(0)
+        for _ in range(50):
+            if (
+                db.store["senses"][0]["definition_vi"] is not None
+                and db.store["flashcard_cards"][0]["definition_vi"] is not None
+            ):
+                break
+            await asyncio.sleep(0.005)
 
     assert len(fake_manager.batch_calls) == 1
     assert fake_manager.batch_calls[0]["texts"] == ["a financial institution"]

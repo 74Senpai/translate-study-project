@@ -32,12 +32,6 @@
                                     <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
                                     <circle cx="12" cy="7" r="4" />
                                 </svg> Hồ sơ</button>
-                            <button id="saved-words-btn" class="dropdown-item"><svg xmlns="http://www.w3.org/2000/svg"
-                                    width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                                    <polyline points="10 2 10 10 13 7 16 10 16 2" />
-                                </svg> Từ đã lưu</button>
                             <button id="settings-btn" class="dropdown-item"><svg xmlns="http://www.w3.org/2000/svg"
                                     width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -194,34 +188,6 @@
 
                     <div class="vietnamese-result" id="translation-container">
                         <p class="vi-main-text" id="translated-text"></p>
-                    </div>
-                </section>
-
-                <!-- FLASHCARD & SYSTEM BOX -->
-                <!-- Sử dụng đúng ID flashcard-section để script có thể ẩn/hiện -->
-                <section id="flashcard-section" class="card" style="display: none;">
-                    <div class="result-header">
-                        <label class="section-label">⚡ FLASHCARD NHANH</label>
-                        <button id="flashcard-do-now-btn">Làm Ngay</button>
-                    </div>
-
-                    <!-- Notification Panel nằm bên trong box flashcard -->
-                    <div id="notification-panel" style="margin-top: 10px;">
-                        <div class="result-header" style="margin-bottom: 5px;">
-                            <label class="section-label" style="color: #ff9500;">📌 THÔNG BÁO</label>
-                            <!-- <button id="notification-close-btn">✕</button> -->
-                        </div>
-                        <div id="notification-content">
-                            <!-- Nội dung thông báo được inject từ JS -->
-                        </div>
-                        <div id="notification-actions">
-                            <button id="notification-snooze-1h" class="notification-action-btn">Ẩn 1h</button>
-                            <button id="notification-snooze-3h" class="notification-action-btn">Ẩn 3h</button>
-                            <button id="notification-disable-site-btn" class="notification-action-btn">Tắt trang
-                                này</button>
-                            <!-- Dự phòng ID disable-site-btn nếu JS của bạn yêu cầu -->
-                            <span id="disable-site-btn" style="display:none"></span>
-                        </div>
                     </div>
                 </section>
             </div>
