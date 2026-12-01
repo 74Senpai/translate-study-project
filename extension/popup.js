@@ -109,7 +109,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const usernameSpan = document.getElementById("username");
   const avatarBtn = document.getElementById("avatar-btn");
   const userDropdown = document.getElementById("user-dropdown");
-  const settingsBtn = document.getElementById("settings-btn");
   const logoutBtn = document.getElementById("logout-btn");
   const profileBtn = document.getElementById("profile-btn");
   const copyBtn = document.getElementById("copy-btn");
@@ -1088,12 +1087,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (profileBtn) {
     profileBtn.addEventListener("click", () => {
       window.open(CONFIG.APP_URL + "profile", "_blank");
-    });
-  }
-
-  if (settingsBtn) {
-    settingsBtn.addEventListener("click", () => {
-      window.open(CONFIG.APP_URL + "settings", "_blank");
     });
   }
 
