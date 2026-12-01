@@ -774,7 +774,7 @@ class AIVocabAssistant:
                 # Nếu từ hợp lệ: kiểm tra và lưu vào senses
                 # Dùng limit(1).execute() để tránh lỗi 406 khi có nhiều senses cho 1 word (như 'member', 'eu')
                 if is_valid and word_id and item.get("primary_meaning_vi"):
-                    s_res = client.table("senses").select("id, meaning_vi").eq("word_id", word_id).limit(1).execute()
+                    s_res = client.table("senses").select("id, meaning_vi, definition_en, definition_vi, ipa, example_en").eq("word_id", word_id).limit(1).execute()
                     if not s_res or not s_res.data:
                         sense_id = f"ai_{word_id[:8]}_{uuid.uuid4().hex[:6]}"
                         client.table("senses").insert({
@@ -793,14 +793,20 @@ class AIVocabAssistant:
                         }).execute()
                     else:
                         first_sense = s_res.data[0]
-                        # Bổ sung nghĩa nếu sense đầu tiên chưa có meaning_vi
-                        if not first_sense.get("meaning_vi") or not first_sense.get("meaning_vi").strip():
-                            client.table("senses").update({
-                                "meaning_vi": item["primary_meaning_vi"],
-                                "ipa": item.get("ipa") or "",
-                                "example_en": item.get("example_en") or "",
-                                "updated_at": now_iso
-                            }).eq("id", first_sense["id"]).execute()
+                        sense_updates: Dict[str, Any] = {}
+                        if not (first_sense.get("meaning_vi") or "").strip() and item.get("primary_meaning_vi"):
+                            sense_updates["meaning_vi"] = item["primary_meaning_vi"]
+                        if not (first_sense.get("definition_en") or "").strip() and item.get("definition_en"):
+                            sense_updates["definition_en"] = item["definition_en"]
+                        if not (first_sense.get("definition_vi") or "").strip() and item.get("definition_vi"):
+                            sense_updates["definition_vi"] = item["definition_vi"]
+                        if not (first_sense.get("ipa") or "").strip() and item.get("ipa"):
+                            sense_updates["ipa"] = item["ipa"]
+                        if not (first_sense.get("example_en") or "").strip() and item.get("example_en"):
+                            sense_updates["example_en"] = item["example_en"]
+                        if sense_updates:
+                            sense_updates["updated_at"] = now_iso
+                            client.table("senses").update(sense_updates).eq("id", first_sense["id"]).execute()
 
             except Exception as e:
                 logger.error(f"AIVerify: Lỗi khi lưu từ '{w_lower}': {e}")

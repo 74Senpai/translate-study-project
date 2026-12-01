@@ -255,6 +255,7 @@ export function useTranslate() {
                   ...t,
                   meaning: vItem.contextual_meaning || "",
                   definition: vItem.concept_definition || "",
+                  definition_vi: vItem.definition_vi || "",
                   example: vItem.simple_example || "",
                   synonyms: vItem.synonyms || [],
                   antonyms: vItem.antonyms || [],

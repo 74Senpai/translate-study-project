@@ -27,6 +27,7 @@ from src.flashcard.repositories.flashcard_repository import FlashcardRepository
 from src.flashcard.engines.scoring_engine import ScoringEngine
 from src.flashcard.engines.dynamic_generator import DynamicGenerator
 from src.flashcard.engines.ai_generator import AIFlashcardGenerator
+from src.shared.translate.definition_translator import translate_definitions_batch
 
 
 class FlashcardService:
@@ -327,7 +328,8 @@ class FlashcardService:
             for card_data in raw_cards:
                 word = str(card_data.get("word") or "").strip()
                 meaning = str(card_data.get("meaning") or "").strip()
-                if not word or not meaning:
+                def_en_raw = str(card_data.get("definition_en") or "").strip()
+                if not word or (not meaning and not def_en_raw):
                     continue
                 tasks = dict(card_data.get("tasks") or {})
 
@@ -463,6 +465,8 @@ class FlashcardService:
                     definition_vi=card.definition_vi,
                 )
 
+        # Dịch định nghĩa (definition_en -> definition_vi) cho các thẻ chưa có nghĩa tiếng Việt
+        await self._ensure_cards_vietnamese_definitions(cards, set_type=set_type)
 
         # 4. Khởi tạo session trong Supabase
         session_id = f"sess_{uuid.uuid4().hex}"
@@ -539,6 +543,9 @@ class FlashcardService:
                 detail=f"Box {box_label} hiện chưa có từ vựng nào đến hạn ôn tập (next_review <= ngày hiện tại). Hãy luyện tập thêm hoặc quay lại khi tới hạn ôn tập nhé."
             )
 
+        # Dịch định nghĩa (definition_en -> definition_vi) cho các thẻ chưa có nghĩa tiếng Việt
+        await self._ensure_cards_vietnamese_definitions(cards, set_type=set_type)
+
         # 3. Ghi nhận từ vựng background
         target_words = [c.word for c in cards if c.word]
         asyncio.create_task(self._record_words_background(user_id, target_words))
@@ -583,6 +590,101 @@ class FlashcardService:
                 await self.repo.record_english_words_exposure(user_id=user_id, text=w)
         except Exception as e:
             logger.debug(f"_record_words_background notice: {e}")
+
+    async def _ensure_cards_vietnamese_definitions(
+        self,
+        cards: List[FlashcardCard],
+        set_type: str = "manual",
+    ) -> None:
+        """
+        Kiểm tra các thẻ flashcard khi bắt đầu phiên học:
+        - Nếu thẻ có `definition_en` nhưng chưa có `definition_vi`, tự động dịch hàng loạt sang tiếng Việt.
+        - Nếu thẻ thiếu `meaning`, dịch tạm từ `word` để không trống đáp án tiếng Việt.
+        - Lưu bù `definition_vi` vào bảng `senses` / `flashcard_cards` trong background.
+        """
+        if not cards:
+            return
+
+        defs_to_translate: List[str] = []
+        words_missing_meaning: List[str] = []
+
+        for card in cards:
+            def_en = (card.definition_en or "").strip()
+            def_vi = (card.definition_vi or "").strip()
+            if def_en and not def_vi:
+                defs_to_translate.append(def_en)
+            if not (card.meaning or "").strip() and (card.word or "").strip():
+                words_missing_meaning.append(card.word.strip())
+
+        if not defs_to_translate and not words_missing_meaning:
+            return
+
+        trans_map = await translate_definitions_batch(defs_to_translate + words_missing_meaning)
+        if not trans_map:
+            return
+
+        is_static = set_type in ("manual", "ai_gen")
+        persist_updates: List[Dict[str, Any]] = []
+
+        for card in cards:
+            def_en = (card.definition_en or "").strip()
+            def_vi = (card.definition_vi or "").strip()
+
+            if not (card.meaning or "").strip() and (card.word or "").strip():
+                translated_meaning = trans_map.get(card.word.strip())
+                if translated_meaning:
+                    card.meaning = translated_meaning
+                    if isinstance(card.tasks, dict):
+                        choice = card.tasks.get("choice")
+                        if isinstance(choice, dict):
+                            opts = list(choice.get("options") or [])
+                            if not any(o.get("is_correct") for o in opts if isinstance(o, dict)):
+                                opts.insert(0, {"text": translated_meaning, "is_correct": True})
+                                choice["options"] = opts
+                                card.tasks["choice"] = choice
+                    card.question_text = DynamicGenerator._build_question_text(
+                        task_type=card.selected_task_type or "choice",
+                        word=card.word,
+                        meaning=card.meaning,
+                        context=card.context,
+                        definition_en=card.definition_en,
+                        definition_vi=card.definition_vi,
+                    )
+
+            if def_en and not def_vi:
+                translated_def = trans_map.get(def_en)
+                if translated_def:
+                    card.definition_vi = translated_def
+
+                    if (
+                        not (card.hint or "").strip()
+                        or card.hint == def_en
+                        or str(card.hint).startswith("Chữ cái đầu:")
+                        or str(card.hint).startswith("Bắt đầu bằng chữ")
+                    ):
+                        card.hint = translated_def
+
+                    # Bổ sung đáp án tiếng Việt hợp lệ cho dạng context_def_vi
+                    if isinstance(card.tasks, dict):
+                        ctx_task = card.tasks.get("context_def_vi")
+                        if isinstance(ctx_task, dict):
+                            answers = list(ctx_task.get("answers") or [])
+                            t_lower = translated_def.strip().lower()
+                            if t_lower and t_lower not in [str(a).strip().lower() for a in answers]:
+                                answers.append(t_lower)
+                                ctx_task["answers"] = answers
+                                card.tasks["context_def_vi"] = ctx_task
+
+                    if card.sense_id or is_static:
+                        persist_updates.append({
+                            "sense_id": card.sense_id,
+                            "card_id": card.id,
+                            "definition_vi": translated_def,
+                            "is_static_card": is_static,
+                        })
+
+        if persist_updates and getattr(self.repo, "supabase", None) and hasattr(self.repo, "persist_card_definitions_vi"):
+            asyncio.create_task(self.repo.persist_card_definitions_vi(persist_updates))
 
     # ── SUBMIT ANSWER & SRS UPDATE ───────────────────────────────────────────
 

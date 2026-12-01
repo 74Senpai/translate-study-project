@@ -8,6 +8,7 @@ class VocabItem(BaseModel):
     context_sentence: str
     simple_example: Optional[str] = None
     concept_definition: Optional[str] = None
+    definition_vi: Optional[str] = None
     synonyms: List[str] = []
     antonyms: List[str] = []
     context_id: Optional[str] = None

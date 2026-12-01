@@ -66,6 +66,7 @@ from src.translate.repositories.vocab_repository import VocabRepository
 from src.translate.services.embedding_service import EmbeddingService
 from src.translate.services.ipa_service import IpaService, get_ipa_service
 from src.translate.services.word_filter import is_valid_english_word, is_obvious_typo_or_noise
+from src.shared.translate.definition_translator import clean_translated_definition
 
 LOCATION_NER_LABELS = {"GPE", "LOC", "FAC"}
 KEEP_ORIGINAL_NER_LABELS = {
@@ -299,6 +300,7 @@ class VocabService:
                     context_sentence=sentence_text,
                     simple_example=None,
                     concept_definition=t_info.get("fixed_definition"),
+                    definition_vi=t_info.get("fixed_definition"),
                     synonyms=[],
                     antonyms=[],
                     context_id=f"idiom_{display_word.replace(' ', '_')}",
@@ -1516,32 +1518,66 @@ class VocabService:
                 logger.debug(f"Auto translate sentence for context matching failed: {e}")
 
         grouped_requests: Dict[Tuple[str, str], List[VocabItem]] = {}
-        for item, word, definition, translate_form in meaning_requests:
+        translate_form_lookup: Dict[Tuple[str, str], str] = {}
+        for req in meaning_requests:
+            if len(req) == 4:
+                item, word, definition, translate_form = req
+            else:
+                item, word, definition = req
+                translate_form = word
             key = (word.casefold(), definition)
             grouped_requests.setdefault(key, []).append(item)
+            if key not in translate_form_lookup:
+                translate_form_lookup[key] = translate_form
 
         batch = [
             (items[0], items[0].word, definition)
             for (_, definition), items in grouped_requests.items()
         ]
 
-        # Build translate_form lookup: keyed by (word.casefold(), definition)
-        translate_form_lookup: Dict[Tuple[str, str], str] = {}
-        for item, word, definition, translate_form in meaning_requests:
-            key = (word.casefold(), definition)
-            if key not in translate_form_lookup:
-                translate_form_lookup[key] = translate_form
-
-        # 1. Batch translation via manager — use normalized (base lemma) forms for better accuracy
+        # 1. Batch translation via manager — translate both base words and unique English definitions in 1 batch
         batch_translate_words = [
             translate_form_lookup.get((item.word.casefold(), definition), word)
             for item, word, definition in batch
         ]
-        batch_meanings = await self._translate_terms_batch(
-            terms=batch_translate_words,
-            source_lang="en",
-            target_lang="vi",
-        )
+        unique_defs: List[str] = []
+        seen_defs = set()
+        for item, _, definition in batch:
+            def_text = (definition or item.concept_definition or "").strip()
+            if def_text and not getattr(item, "definition_vi", None) and def_text not in seen_defs:
+                seen_defs.add(def_text)
+                unique_defs.append(def_text)
+
+        combined_texts = batch_translate_words + unique_defs
+        batch_meanings: List[List[str]] = [[] for _ in batch_translate_words]
+        def_vi_map: Dict[str, str] = {}
+        if combined_texts:
+            try:
+                combined_results = await self.engine_manager.translate_batch(
+                    source="en",
+                    texts=combined_texts,
+                    target_lang="vi",
+                )
+                word_results = combined_results[:len(batch_translate_words)] if combined_results else []
+                parsed_meanings: List[List[str]] = []
+                for term, res in zip(batch_translate_words, word_results):
+                    clean = clean_translated_definition(res, term)
+                    if not clean:
+                        parsed_meanings.append([])
+                        continue
+                    parsed_meanings.append([m.strip().lower() for m in clean.split(",") if m.strip()])
+                while len(parsed_meanings) < len(batch_translate_words):
+                    parsed_meanings.append([])
+                batch_meanings = parsed_meanings
+
+                def_results = combined_results[len(batch_translate_words):] if combined_results else []
+                for src_def, trans_def in zip(unique_defs, def_results):
+                    vi_def = clean_translated_definition(trans_def, src_def)
+                    if vi_def:
+                        def_vi_map[src_def] = vi_def
+            except Exception as e:
+                logger.debug(f"Combined batch translation failed: {e}")
+                batch_meanings = [[] for _ in batch_translate_words]
 
         for index, (item, word, definition) in enumerate(batch):
             translate_form = translate_form_lookup.get((word.casefold(), definition), word)
@@ -1581,8 +1617,12 @@ class VocabService:
                     fb_meanings = await self._translate_term(word, "en", "vi")
                     if fb_meanings:
                         contextual_meaning = ", ".join(fb_meanings[:3])
+            def_key = (definition or item.concept_definition or "").strip()
+            translated_def_vi = def_vi_map.get(def_key) if def_key else None
             for grouped_item in grouped_requests[(word.casefold(), definition)]:
                 grouped_item.contextual_meaning = contextual_meaning
+                if translated_def_vi and not getattr(grouped_item, "definition_vi", None):
+                    grouped_item.definition_vi = translated_def_vi
 
     async def _get_vi_meanings(
         self,

@@ -191,6 +191,8 @@ class SupabaseVocabRepository:
                 }
                 if sense.definition_en and not existing.get("definition_en"):
                     updates["definition_en"] = sense.definition_en
+                if sense.definition_vi and (not existing.get("definition_vi") or not str(existing.get("definition_vi")).strip()):
+                    updates["definition_vi"] = sense.definition_vi
                 if sense.example_en and not existing.get("example_en"):
                     updates["example_en"] = sense.example_en
                 if sense.part_of_speech and not existing.get("part_of_speech"):
@@ -652,6 +654,7 @@ class SupabaseVocabRepository:
                 word_id=word_id,
                 meaning_vi=meaning_text[:255],
                 definition_en=item.concept_definition,
+                definition_vi=getattr(item, "definition_vi", None),
                 example_en=item.simple_example,
                 synonyms=item.synonyms or [],
                 antonyms=item.antonyms or [],

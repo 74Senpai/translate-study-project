@@ -1103,18 +1103,27 @@ export default function FlashcardPlayerPage() {
       const answerStr = (Array.isArray(answer) ? answer.join("") : answer || "")
         .toLowerCase()
         .trim();
-      const expected =
+      const expectedList =
         taskType === "context_def_en"
-          ? (card.definition_en || "").toLowerCase().trim()
-          : (card.meaning || "").toLowerCase().trim();
-      if (!expected) return false;
-      const minLen = Math.min(2, expected.length);
-      return (
-        answerStr.length >= minLen &&
-        (answerStr === expected ||
-          expected.includes(answerStr) ||
-          answerStr.includes(expected))
-      );
+          ? [card.definition_en]
+          : [
+              card.meaning,
+              card.definition_vi,
+              ...(card.tasks?.context_def_vi?.answers || []),
+            ];
+      const validExpected = expectedList
+        .map((v) => String(v || "").toLowerCase().trim())
+        .filter(Boolean);
+      if (validExpected.length === 0) return false;
+      return validExpected.some((expected) => {
+        const minLen = Math.min(2, expected.length);
+        return (
+          answerStr.length >= minLen &&
+          (answerStr === expected ||
+            expected.includes(answerStr) ||
+            answerStr.includes(expected))
+        );
+      });
     }
 
     if (taskType === "complete") {
@@ -3503,7 +3512,14 @@ export default function FlashcardPlayerPage() {
                               <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-1">
                                 Định nghĩa
                               </span>
-                              {card.definition_en || card.definition_vi}
+                              <span>{card.definition_en || card.definition_vi}</span>
+                              {card.definition_en &&
+                                card.definition_vi &&
+                                card.definition_vi !== card.definition_en && (
+                                  <span className="block mt-1.5 pt-1.5 border-t border-indigo-100/80 text-xs md:text-sm font-medium text-indigo-700">
+                                    {card.definition_vi}
+                                  </span>
+                                )}
                             </blockquote>
                           )}
 
@@ -3600,7 +3616,14 @@ export default function FlashcardPlayerPage() {
                           <span className="text-[10px] font-black text-indigo-400 uppercase tracking-widest block mb-1">
                             Định nghĩa
                           </span>
-                          {card.definition_en || card.definition_vi}
+                          <span>{card.definition_en || card.definition_vi}</span>
+                          {card.definition_en &&
+                            card.definition_vi &&
+                            card.definition_vi !== card.definition_en && (
+                              <span className="block mt-1.5 pt-1.5 border-t border-indigo-100/80 text-xs md:text-sm font-medium text-indigo-700">
+                                {card.definition_vi}
+                              </span>
+                            )}
                         </blockquote>
                       )}
                     {(activeTaskType === "context_def_vi" ||
@@ -3801,6 +3824,24 @@ export default function FlashcardPlayerPage() {
                   {card.meaning}
                 </p>
               </div>
+
+              {(card.definition_en || card.definition_vi) && (
+                <div>
+                  <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 block mb-1">
+                    ĐỊNH NGHĨA
+                  </span>
+                  {card.definition_en && (
+                    <p className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100 leading-snug">
+                      {card.definition_en}
+                    </p>
+                  )}
+                  {card.definition_vi && (
+                    <p className="text-xs font-medium text-indigo-700 bg-indigo-50/70 px-3 py-2 rounded-xl border border-indigo-100 leading-snug mt-1.5">
+                      {card.definition_vi}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {!isCorrect && (
                 <div className="px-3 py-2 bg-rose-50 rounded-xl border border-rose-100">

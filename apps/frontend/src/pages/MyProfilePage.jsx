@@ -2373,6 +2373,12 @@ export default function MyProfilePage() {
                               </p>
                             )}
 
+                            {sense.definition_vi && (
+                              <p className="text-xs text-indigo-700 font-semibold m-0 mt-1 leading-relaxed">
+                                {sense.definition_vi}
+                              </p>
+                            )}
+
                             {sense.example_en && (
                               <div className="mt-2 flex items-start gap-1.5 text-xs text-slate-500 italic">
                                 <span className="text-indigo-500 font-black shrink-0">

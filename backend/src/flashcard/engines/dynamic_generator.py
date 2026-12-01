@@ -195,6 +195,7 @@ class DynamicGenerator:
         proficiency: float = 0.0,
         definition_en: Optional[str] = None,
         word_distractors: Optional[List[str]] = None,
+        definition_vi: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Xây dựng tất cả dạng bài tập cho card (backend cung cấp đủ data để frontend render)."""
         options = [{"text": meaning, "is_correct": True}]
@@ -265,9 +266,14 @@ class DynamicGenerator:
 
         # context_def_vi: cho từ trong câu → viết định nghĩa tiếng Việt
         if proficiency >= 70 or "context_def_vi" in allowed_task_types:
+            ctx_vi_answers = [meaning.strip().lower()]
+            if definition_vi and definition_vi.strip():
+                def_vi_lower = definition_vi.strip().lower()
+                if def_vi_lower not in ctx_vi_answers:
+                    ctx_vi_answers.append(def_vi_lower)
             tasks["context_def_vi"] = {
                 "enabled": True,
-                "answers": [meaning.strip().lower()]
+                "answers": ctx_vi_answers
             }
 
         # context_def_en: cho từ trong câu → viết định nghĩa tiếng Anh
@@ -620,7 +626,8 @@ class DynamicGenerator:
                 distractors=distractors,
                 allowed_task_types=allowed_types,
                 proficiency=prof,
-                definition_en=def_en
+                definition_en=def_en,
+                definition_vi=def_vi,
             )
 
             card = FlashcardCard(
@@ -867,6 +874,7 @@ class DynamicGenerator:
                 allowed_task_types=allowed_types,
                 proficiency=prof,
                 definition_en=def_en,
+                definition_vi=def_vi,
             )
 
             card = FlashcardCard(
@@ -991,7 +999,8 @@ class DynamicGenerator:
                 distractors=distractors,
                 allowed_task_types=allowed_types,
                 proficiency=0.0,
-                definition_en=def_en
+                definition_en=def_en,
+                definition_vi=def_vi,
             )
 
             card = FlashcardCard(

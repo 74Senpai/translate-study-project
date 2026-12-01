@@ -14,6 +14,7 @@ from src.translate.manager.translate_engine_manager import (
     get_translate_engine_manager,
 )
 from src.translate.services.vocab_service import VocabService
+from src.shared.translate.definition_translator import translate_definitions_batch
 
 
 class WordEnrichService:
@@ -223,6 +224,15 @@ class WordEnrichService:
                 scored_senses.sort(key=lambda x: x[0], reverse=True)
 
             extracted_senses = [s[1] for s in scored_senses]
+
+            # Dịch hàng loạt các định nghĩa tiếng Anh (definition_en) sang tiếng Việt (definition_vi)
+            def_vi_map = await translate_definitions_batch(
+                [s.get("definition_en") for s in extracted_senses],
+                engine_manager=self.engine_manager,
+            )
+            for s in extracted_senses:
+                d_en = (s.get("definition_en") or "").strip()
+                s["definition_vi"] = def_vi_map.get(d_en, "") if d_en else ""
         else:
             # Fallback nếu từ không có trong WordNet (từ tech mới / từ đặc thù)
             meaning_vi = await self._translate_meaning(clean_w)
@@ -232,6 +242,7 @@ class WordEnrichService:
                 "word_id": word_id,
                 "meaning_vi": meaning_vi,
                 "definition_en": "",
+                "definition_vi": "",
                 "example_en": "",
                 "synonyms": [],
                 "antonyms": [],
@@ -245,20 +256,22 @@ class WordEnrichService:
             try:
                 # Kiểm tra sense đã tồn tại theo id hoặc (word_id, definition_en)
                 existing = None
-                res_id = self.client.table("senses").select("id, meaning_vi").eq("id", s["id"]).limit(1).execute()
+                res_id = self.client.table("senses").select("id, meaning_vi, definition_vi").eq("id", s["id"]).limit(1).execute()
                 if res_id and res_id.data:
                     existing = res_id.data[0]
                 elif s.get("definition_en"):
-                    res_def = self.client.table("senses").select("id, meaning_vi").eq("word_id", word_id).eq("definition_en", s["definition_en"]).limit(1).execute()
+                    res_def = self.client.table("senses").select("id, meaning_vi, definition_vi").eq("word_id", word_id).eq("definition_en", s["definition_en"]).limit(1).execute()
                     if res_def and res_def.data:
                         existing = res_def.data[0]
 
                 if existing:
                     # Cập nhật nghĩa mới nhất cho sense, fallback về nghĩa cũ nếu rỗng
                     final_vi = s["meaning_vi"] or existing.get("meaning_vi") or default_word_vi
+                    final_def_vi = s.get("definition_vi") or existing.get("definition_vi") or ""
                     self.client.table("senses").update({
                         "meaning_vi": final_vi,
                         "definition_en": s["definition_en"],
+                        "definition_vi": final_def_vi,
                         "example_en": s["example_en"],
                         "synonyms": s["synonyms"],
                         "antonyms": s["antonyms"],
@@ -269,12 +282,14 @@ class WordEnrichService:
                     }).eq("id", existing["id"]).execute()
                     s["id"] = existing["id"]
                     s["meaning_vi"] = final_vi
+                    s["definition_vi"] = final_def_vi
                 else:
                     self.client.table("senses").insert({
                         "id": s["id"],
                         "word_id": word_id,
                         "meaning_vi": s["meaning_vi"],
                         "definition_en": s["definition_en"],
+                        "definition_vi": s.get("definition_vi") or "",
                         "example_en": s["example_en"],
                         "synonyms": s["synonyms"],
                         "antonyms": s["antonyms"],
@@ -337,6 +352,31 @@ class WordEnrichService:
         # Nếu chưa có sense nào hoặc sense chưa có IPA/nghĩa, tự động chạy enrich
         if not senses or not any(s.get("meaning_vi") for s in senses) or not any(s.get("ipa") for s in senses):
             return await self.enrich_word(clean_w, user_id)
+
+        # Bổ sung definition_vi cho các senses có definition_en nhưng chưa có nghĩa tiếng Việt
+        missing_def_senses = [
+            s for s in senses
+            if (s.get("definition_en") or "").strip() and not (s.get("definition_vi") or "").strip()
+        ]
+        if missing_def_senses:
+            def_vi_map = await translate_definitions_batch(
+                [s.get("definition_en") for s in missing_def_senses],
+                engine_manager=self.engine_manager,
+            )
+            if def_vi_map:
+                now_iso = datetime.now(timezone.utc).isoformat()
+                for s in missing_def_senses:
+                    d_en = (s.get("definition_en") or "").strip()
+                    d_vi = def_vi_map.get(d_en)
+                    if d_vi:
+                        s["definition_vi"] = d_vi
+                        try:
+                            self.client.table("senses").update({
+                                "definition_vi": d_vi,
+                                "updated_at": now_iso,
+                            }).eq("id", s["id"]).execute()
+                        except Exception as e:
+                            logger.debug(f"Backfill definition_vi failed for sense '{s.get('id')}': {e}")
 
         # Lấy IPA từ sense đầu tiên hoặc từ IpaService
         ipa_val = senses[0].get("ipa") or self.ipa_service.get_ipa(clean_w) or ""

@@ -1275,3 +1275,38 @@ class FlashcardRepository:
                 })
 
         return items
+
+    async def persist_card_definitions_vi(self, updates: List[Dict[str, Any]]) -> None:
+        """
+        Lưu bù definition_vi đã dịch vào bảng senses và flashcard_cards (nếu chưa có).
+        Chạy nền để không làm chậm thời gian khởi tạo phiên học.
+        """
+        if not updates or not self.supabase:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for upd in updates:
+            def_vi = (upd.get("definition_vi") or "").strip()
+            if not def_vi:
+                continue
+            sense_id = upd.get("sense_id")
+            card_id = upd.get("card_id")
+            is_static = bool(upd.get("is_static_card"))
+
+            if sense_id:
+                try:
+                    self.supabase.table("senses").update({
+                        "definition_vi": def_vi,
+                        "updated_at": now_iso,
+                    }).eq("id", str(sense_id)).execute()
+                except Exception as e:
+                    logger.debug(f"persist_card_definitions_vi senses notice ({sense_id}): {e}")
+
+            if is_static and card_id:
+                try:
+                    uuid.UUID(str(card_id))
+                    self.supabase.table("flashcard_cards").update({
+                        "definition_vi": def_vi,
+                        "updated_at": now_iso,
+                    }).eq("id", str(card_id)).execute()
+                except Exception as e:
+                    logger.debug(f"persist_card_definitions_vi flashcard_cards notice ({card_id}): {e}")

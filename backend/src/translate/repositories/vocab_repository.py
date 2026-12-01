@@ -31,6 +31,8 @@ class VocabRepository:
                     # Update item.sense_id to reflect the persisted DB ID,
                     # but the in-memory cache key stays stable (WordNet ID)
                     item.sense_id = str(saved_sense["id"])
+                    if not item.definition_vi and saved_sense.get("definition_vi"):
+                        item.definition_vi = saved_sense.get("definition_vi")
         except Exception as e:
             logger.error(f"Failed to persist vocab item '{item.word}' to Supabase: {e}")
 

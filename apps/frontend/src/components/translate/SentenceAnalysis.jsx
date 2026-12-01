@@ -279,14 +279,22 @@ export default function SentenceAnalysis({
                 </div>
 
                 {/* Definition */}
-                {vocab.concept_definition && (
+                {(vocab.concept_definition || vocab.definition_vi) && (
                   <div className="flex flex-col gap-0.5">
                     <span className="text-[0.65rem] font-extrabold text-slate-400 uppercase tracking-wider">
                       Định nghĩa
                     </span>
-                    <p className="text-xs text-slate-700 leading-relaxed font-medium m-0">
-                      {vocab.concept_definition}
-                    </p>
+                    {vocab.concept_definition && (
+                      <p className="text-xs text-slate-700 leading-relaxed font-medium m-0">
+                        {vocab.concept_definition}
+                      </p>
+                    )}
+                    {vocab.definition_vi &&
+                      vocab.definition_vi !== vocab.concept_definition && (
+                        <p className="text-xs text-indigo-700 leading-relaxed font-semibold m-0">
+                          {vocab.definition_vi}
+                        </p>
+                      )}
                   </div>
                 )}
 

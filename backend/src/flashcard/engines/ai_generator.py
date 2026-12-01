@@ -119,22 +119,23 @@ class AIFlashcardGenerator:
                 continue
 
             distractors = item.get("distractors") or []
+            def_en = item.get("definition_en")
+            def_vi = item.get("definition_vi")
             tasks = DynamicGenerator._build_card_tasks(
                 word=word,
                 meaning=meaning,
                 distractors=distractors,
                 allowed_task_types=task_types,
                 proficiency=0.0,
-                definition_en=item.get("definition_en"),
+                definition_en=def_en,
+                definition_vi=def_vi,
             )
 
             hint = item.get("hint") if include_hint else ""
             if not hint and include_hint:
-                hint = item.get("definition_vi") or f"Bắt đầu bằng chữ '{word[0]}'"
+                hint = def_vi or f"Bắt đầu bằng chữ '{word[0]}'"
 
             context_str = item.get("example")
-            def_en = item.get("definition_en")
-            def_vi = item.get("definition_vi")
 
             # Backend chọn task type phù hợp theo proficiency (AI cards dùng proficiency=0)
             selected_task = DynamicGenerator._select_task_type(
