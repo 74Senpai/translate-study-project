@@ -142,9 +142,14 @@ def is_valid_english_word(
     # 3. Tra cứu WordNet
     try:
         from nltk.corpus import wordnet as wn
-        # Kiểm tra dạng đơn và dạng gạch nối/gạch dưới cho cụm từ
-        if wn.synsets(w_lower) or wn.synsets(w_lower.replace(" ", "_").replace("-", "_")):
-            return True
+        try:
+            if wn.synsets(w_lower) or wn.synsets(w_lower.replace(" ", "_").replace("-", "_")):
+                return True
+        except LookupError:
+            from src.core.nlp_resources import ensure_nltk_resource
+            if ensure_nltk_resource("corpora/wordnet", "wordnet"):
+                if wn.synsets(w_lower) or wn.synsets(w_lower.replace(" ", "_").replace("-", "_")):
+                    return True
     except Exception:
         pass
 

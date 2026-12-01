@@ -43,7 +43,9 @@ Improvements (v2):
     shorter than target_word_count by padding with target_word instead of cycling.
 """
 
-from typing import List, Optional, Dict, Tuple
+from __future__ import annotations
+
+from typing import Any, List, Optional, Dict, Tuple
 import re
 import unicodedata
 import functools
@@ -56,6 +58,7 @@ from nltk.wsd import lesk
 import asyncio
 
 from src.config import get_settings
+from src.core.nlp_resources import ensure_nltk_resource
 from src.translate.manager.translate_engine_manager import (
     TranslateEngineManager,
     get_translate_engine_manager,
@@ -140,11 +143,14 @@ class VocabService:
         except Exception as e:
             logger.warning(f"Could not load SpaCy model in VocabService: {e}")
 
-        for pkg in ("wordnet", "omw-1.4", "punkt", "stopwords"):
-            try:
-                nltk.download(pkg, quiet=True)
-            except Exception as e:
-                logger.warning(f"NLTK download {pkg}: {e}")
+        for res_path, pkg in (
+            ("corpora/wordnet", "wordnet"),
+            ("corpora/omw-1.4", "omw-1.4"),
+            ("tokenizers/punkt", "punkt"),
+            ("tokenizers/punkt_tab", "punkt_tab"),
+            ("corpora/stopwords", "stopwords"),
+        ):
+            ensure_nltk_resource(res_path, pkg)
 
         self._spell = None
         try:
@@ -722,7 +728,7 @@ class VocabService:
 
     def _compute_single_lesk_score(
         self,
-        syn: wn.synset,
+        syn: Any,
         context_tokens: List[str],
         target_lemma: str,
         wn_pos: Optional[str] = None,
@@ -770,7 +776,7 @@ class VocabService:
 
     def _compute_lesk_score(
         self,
-        syn: wn.synset,
+        syn: Any,
         window_tokens: List[str],
         full_sentence_tokens: List[str],
         target_lemma: str,
@@ -801,7 +807,7 @@ class VocabService:
 
     def _compute_ctx_definition_score(
         self,
-        syn: wn.synset,
+        syn: Any,
         context_window_vec,
     ) -> float:
         """
@@ -819,7 +825,7 @@ class VocabService:
 
     def _compute_generated_example_score(
         self,
-        syn: wn.synset,
+        syn: Any,
         target_word: str,
         context_word_count: int,
         context_window_vec,
@@ -908,7 +914,7 @@ class VocabService:
         self,
         sentence_text: str,
         sentence_variants: List[Tuple[str, str, str, str]],
-        synsets: List[wn.synset],
+        synsets: List[Any],
         wsd_top_k: int = 6,
         translated_sentence: Optional[str] = None,
     ) -> Dict[str, float]:

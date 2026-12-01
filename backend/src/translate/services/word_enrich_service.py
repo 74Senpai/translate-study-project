@@ -8,6 +8,7 @@ from nltk.corpus import wordnet as wn
 from supabase import Client
 
 from src.core.supabase import get_system_client
+from src.core.nlp_resources import ensure_nltk_resource
 from src.translate.services.ipa_service import get_ipa_service
 from src.translate.manager.translate_engine_manager import (
     TranslateEngineManager,
@@ -140,6 +141,7 @@ class WordEnrichService:
                 logger.debug(f"Translate personal_context notice: {e}")
 
         # 3. Trích xuất các senses từ WordNet
+        ensure_nltk_resource("corpora/wordnet", "wordnet")
         pos_map = {"n": "noun", "v": "verb", "a": "adjective", "s": "adjective", "r": "adverb"}
         synsets = wn.synsets(clean_w)
         if not synsets and (" " in clean_w or "-" in clean_w):

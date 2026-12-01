@@ -100,8 +100,9 @@ class IpaService:
             try:
                 self._cmu_dict = cmudict.dict()
             except LookupError:
-                nltk.download("cmudict", quiet=True)
-                self._cmu_dict = cmudict.dict()
+                from src.core.nlp_resources import ensure_nltk_resource
+                if ensure_nltk_resource("corpora/cmudict", "cmudict"):
+                    self._cmu_dict = cmudict.dict()
         except Exception as e:
             logger.debug(f"Could not initialize NLTK cmudict: {e}")
             self._cmu_dict = None

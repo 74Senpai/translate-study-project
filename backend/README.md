@@ -24,9 +24,18 @@ This is the FastAPI backend for the Translate Platform. It provides language tra
    pip install -r requirements.txt
    ```
 
-3. Download the SpaCy NLP model:
+3. Download the SpaCy NLP model & NLTK corpora (`wordnet`, `omw-1.4`, `punkt`, `punkt_tab`, `stopwords`, `cmudict`):
    ```bash
-   python -m spacy download en_core_web_sm
+   python scripts/prestart.py
+   ```
+
+   For deployment (Build Command or Start Command):
+   ```bash
+   # Build command:
+   pip install -r requirements.txt && python scripts/prestart.py
+
+   # Or Start command:
+   python scripts/prestart.py && uvicorn src.main:app --host 0.0.0.0 --port ${PORT:-8000}
    ```
 
 4. Environment Configuration:

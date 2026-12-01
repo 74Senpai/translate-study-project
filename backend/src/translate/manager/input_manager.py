@@ -2,7 +2,7 @@ import unicodedata
 import re
 import hashlib
 from typing import List, Optional
-from nltk.tokenize import PunktTokenizer
+from src.core.nlp_resources import ensure_nltk_resource
 from src.translate.models.input_chunk_model import Chunk, Sentence, InputConfig
 
 
@@ -12,7 +12,19 @@ class InputManager:
     def __init__(self, default_chunk=500):
         self.config = {}
         self._default_chunk = default_chunk
-        self._tokenizer = PunktTokenizer()
+        self._tokenizer = None
+
+    def _get_tokenizer(self):
+        if self._tokenizer is not None:
+            return self._tokenizer
+        try:
+            ensure_nltk_resource("tokenizers/punkt_tab", "punkt_tab")
+            ensure_nltk_resource("tokenizers/punkt", "punkt")
+            from nltk.tokenize import PunktTokenizer
+            self._tokenizer = PunktTokenizer()
+        except Exception:
+            self._tokenizer = None
+        return self._tokenizer
 
     def register_service(
         self,
@@ -67,15 +79,36 @@ class InputManager:
         fingerprint = self._get_fingerprint(text)
 
         chunks: list[Sentence] = []
-        for start, end in self._tokenizer.span_tokenize(text):
-            chunks.append(
-                Sentence(
-                    fingerprint=fingerprint,
-                    sentence_text=text[start:end],
-                    start=start,
-                    end=end,
+        tokenizer = self._get_tokenizer()
+        if tokenizer is not None:
+            try:
+                for start, end in tokenizer.span_tokenize(text):
+                    chunks.append(
+                        Sentence(
+                            fingerprint=fingerprint,
+                            sentence_text=text[start:end],
+                            start=start,
+                            end=end,
+                        )
+                    )
+            except LookupError:
+                tokenizer = None
+
+        if tokenizer is None:
+            for match in re.finditer(r"[^.!?\n]+(?:[.!?]+|$)", text):
+                seg = match.group(0).strip()
+                if not seg:
+                    continue
+                start = text.find(seg, match.start(), match.end())
+                end = start + len(seg)
+                chunks.append(
+                    Sentence(
+                        fingerprint=fingerprint,
+                        sentence_text=seg,
+                        start=start,
+                        end=end,
+                    )
                 )
-            )
 
         if not chunks and text:
             chunks.append(Sentence(fingerprint=fingerprint, sentence_text=text, start=0, end=len(text)))
