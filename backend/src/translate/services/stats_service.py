@@ -1,6 +1,7 @@
+import asyncio
 from typing import List, Optional
-import spacy
 from loguru import logger
+from src.core.nlp_models import get_shared_spacy_model
 from src.translate.models.stats_model import WordStatsResponse, WordStatItem
 from src.translate.repositories.stats_repository import StatsRepository
 from src.translate.services.word_filter import is_valid_english_word
@@ -11,13 +12,9 @@ class StatsService:
 
     def __init__(self, repo: Optional[StatsRepository] = None, spacy_model: str = "en_core_web_sm"):
         self.repo = repo or StatsRepository()
-        self.nlp = None
-        try:
-            self.nlp = spacy.load(spacy_model)
-        except Exception as e:
-            logger.warning(f"Could not load SpaCy model in StatsService: {e}")
+        self.nlp = get_shared_spacy_model(spacy_model)
 
-    async def update_statistics(
+    def _update_statistics_sync(
         self,
         text: str,
         source_engine: str = "default",
@@ -81,4 +78,20 @@ class StatsService:
             processed_words_count=len(words_to_count),
             word_stats=updated_items,
             metadata=meta,
+        )
+
+    async def update_statistics(
+        self,
+        text: str,
+        source_engine: str = "default",
+        is_translated: bool = False,
+        user_id: Optional[str] = None,
+    ) -> WordStatsResponse:
+        """Extract words and update stats in a worker thread so Supabase sync I/O does not block event loop."""
+        return await asyncio.to_thread(
+            self._update_statistics_sync,
+            text,
+            source_engine,
+            is_translated,
+            user_id,
         )

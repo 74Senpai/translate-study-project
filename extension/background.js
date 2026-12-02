@@ -12,113 +12,17 @@ const inFlightRequests = new Map();
 
 let isRefreshing = false;
 let refreshPromise = null;
-let extensionSettings = null;
-
-// Domain blacklist storage: {permanent: [], session: []}
-let domainBlacklist = {
-  permanent: [],
-  session: [],
-};
-
-// Initialize domain blacklist from storage
-async function initDomainBlacklist() {
-  try {
-    const result = await chrome.storage.local.get("domain_blacklist_permanent");
-    if (result.domain_blacklist_permanent) {
-      domainBlacklist.permanent = result.domain_blacklist_permanent;
-    }
-    // Session blacklist is cleared on extension reload (not persisted)
-    domainBlacklist.session = [];
-  } catch (error) {
-    console.error("Error initializing domain blacklist:", error);
-  }
-}
-
-// Check if domain is blacklisted
-function isDomainBlacklisted(domain) {
-  if (!domain) return false;
-  const normalizedDomain = domain.toLowerCase();
-  return (
-    domainBlacklist.permanent.includes(normalizedDomain) ||
-    domainBlacklist.session.includes(normalizedDomain)
-  );
-}
-
-// Add domain to blacklist
-async function addToBlacklist(domain, type = "session") {
-  if (!domain) return;
-  const normalizedDomain = domain.toLowerCase();
-
-  if (type === "permanent") {
-    if (!domainBlacklist.permanent.includes(normalizedDomain)) {
-      domainBlacklist.permanent.push(normalizedDomain);
-      await chrome.storage.local.set({
-        domain_blacklist_permanent: domainBlacklist.permanent,
-      });
-    }
-  } else {
-    // session
-    if (!domainBlacklist.session.includes(normalizedDomain)) {
-      domainBlacklist.session.push(normalizedDomain);
-    }
-  }
-
-  // Broadcast blacklist update to all components
-  chrome.runtime
-    .sendMessage({
-      action: "blacklist_updated",
-      blacklist: domainBlacklist,
-    })
-    .catch(() => { });
-}
-
-// Remove domain from blacklist
-async function removeFromBlacklist(domain, type = "permanent") {
-  if (!domain) return;
-  const normalizedDomain = domain.toLowerCase();
-
-  if (type === "permanent") {
-    const index = domainBlacklist.permanent.indexOf(normalizedDomain);
-    if (index > -1) {
-      domainBlacklist.permanent.splice(index, 1);
-      chrome.storage.local.set({
-        domain_blacklist_permanent: domainBlacklist.permanent,
-      });
-    }
-  } else {
-    // session
-    const index = domainBlacklist.session.indexOf(normalizedDomain);
-    if (index > -1) {
-      domainBlacklist.session.splice(index, 1);
-    }
-  }
-
-  // Broadcast blacklist update
-  chrome.runtime
-    .sendMessage({
-      action: "blacklist_updated",
-      blacklist: domainBlacklist,
-    })
-    .catch(() => { });
-}
-
-// Get current blacklist
-function getDomainBlacklist() {
-  return JSON.parse(JSON.stringify(domainBlacklist));
-}
 
 async function logoutLocal() {
   accessToken = null;
   refreshToken = null;
   displayName = null;
   avatarUrl = null;
-  extensionSettings = null;
   chrome.storage.local.remove([
     "access_token",
     "refresh_token",
     "display_name",
     "avatar_url",
-    "extension_settings",
   ]);
   chrome.runtime
     .sendMessage({
@@ -270,18 +174,17 @@ async function makeAuthenticatedRequest(url, options = {}, isRetry = false) {
 chrome.storage.local.get(
   [
     "access_token",
+    "refresh_token",
     "display_name",
     "avatar_url",
     "translation_cache",
     "token_stored_at",
-    "extension_settings",
   ],
   (result) => {
     accessToken = result.access_token || null;
+    refreshToken = result.refresh_token || null;
     displayName = result.display_name || null;
     avatarUrl = result.avatar_url || null;
-    extensionSettings = result.extension_settings || null;
-    previousSettingsJSON = extensionSettings ? JSON.stringify(extensionSettings) : null;
 
     if (Array.isArray(result.translation_cache)) {
       try {
@@ -301,11 +204,7 @@ chrome.storage.local.get(
     }
     if (accessToken) {
       setupTokenRefreshOnStartup();
-      setupSettingsPolling();
     }
-
-    // Initialize domain blacklist on startup
-    initDomainBlacklist();
   },
 );
 
@@ -346,33 +245,6 @@ async function fetchUserInfo(token) {
   } catch (error) {
     console.error("Fetch user info error:", error);
   }
-}
-
-async function trackWordEncounter(word, url) {
-  if (!accessToken || !word) return;
-  // Respect settings
-  if (
-    extensionSettings &&
-    extensionSettings.history &&
-    !extensionSettings.history.collect_all
-  ) {
-    return;
-  }
-
-  try {
-    const authEndpoint = CONFIG.API_BASE_URL
-      ? `${CONFIG.API_BASE_URL}/user/stats/track-word`
-      : `${CONFIG.API_URL.replace("/translate", "")}/user/stats/track-word`;
-
-    makeAuthenticatedRequest(authEndpoint, {
-      method: "POST",
-      body: JSON.stringify({
-        word: word,
-        source_url: url,
-        action_type: "translate",
-      }),
-    }).catch(() => { });
-  } catch (e) { }
 }
 
 const DEFAULT_TRANSLATION_OPTIONS = {
@@ -786,9 +658,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (!forceRefresh && existingRequest) {
       existingRequest.then((data) => {
         sendResponse(data);
-        if (data && data.success) {
-          trackWordEncounter(text, sender?.tab?.url || sender?.url);
-        }
       });
       return true;
     }
@@ -807,9 +676,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     inFlightRequests.set(cacheKey, pendingRequest);
     pendingRequest.then((data) => {
       sendResponse(data);
-      if (data && data.success) {
-        trackWordEncounter(text, sender?.tab?.url || sender?.url);
-      }
     });
     return true;
   }
@@ -921,11 +787,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       .catch(() => { });
 
     sendResponse({ success: true });
-    return true;
-  }
-
-  if (request.action === "get_extension_settings") {
-    sendResponse(extensionSettings);
     return true;
   }
 
@@ -1077,88 +938,6 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // async response
   }
 
-  if (request.action === "start_extension_session") {
-    (async () => {
-      try {
-        const res = await makeAuthenticatedRequest(
-          `${CONFIG.API_BASE_URL}/flashcards/extension-session`,
-          {
-            method: "POST",
-          },
-        );
-        if (res.ok) {
-          const data = await res.json();
-          sendResponse(data);
-        } else {
-          sendResponse({ error: "Failed to build session" });
-        }
-      } catch (e) {
-        sendResponse({ error: e.message });
-      }
-    })();
-    return true;
-  }
-
-  if (request.action === "submit_flashcard_answer") {
-    (async () => {
-      try {
-        const res = await makeAuthenticatedRequest(
-          `${CONFIG.API_BASE_URL}/flashcards/extension-submit-answer`,
-          {
-            method: "POST",
-            body: JSON.stringify(request.data),
-          },
-        );
-        const data = res.ok ? await res.json() : {};
-        sendResponse(data);
-      } catch (e) {
-        sendResponse({ error: e.message });
-      }
-    })();
-    return true;
-  }
-
-  if (request.action === "session_completed") {
-    (async () => {
-      try {
-        const res = await makeAuthenticatedRequest(
-          `${CONFIG.API_BASE_URL}/flashcards/extension-completed`,
-          {
-            method: "POST",
-            body: JSON.stringify(request.data),
-          },
-        );
-        const data = res.ok ? await res.json() : {};
-        // Lưu thời điểm hoàn thành và xóa alarm để tránh trigger popup ngay sau khi học xong
-        chrome.alarms.clear("entertainment_popup");
-        chrome.storage.local.set({ flashcard_last_completed: Date.now() });
-        sendResponse(data);
-      } catch (e) {
-        sendResponse({ error: e.message });
-      }
-    })();
-    return true;
-  }
-
-  if (request.action === "abandon_extension_session") {
-    (async () => {
-      try {
-        // Xóa session trên server mà không tính XP
-        await makeAuthenticatedRequest(
-          `${CONFIG.API_BASE_URL}/flashcards/extension-abandon`,
-          {
-            method: "POST",
-            body: JSON.stringify(request.data),
-          },
-        );
-      } catch (e) {
-        // Fire-and-forget, không cần phản hồi
-      }
-      sendResponse({ success: true });
-    })();
-    return true;
-  }
-
   if (request.action === "logout") {
     // Security check: Verify sender origin (only allow internal components like popup)
     if (sender.tab) {
@@ -1176,120 +955,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 
-  // Domain blacklist handlers
-  if (request.action === "add_domain_blacklist") {
-    const domain = request.domain || "";
-    const type = request.type || "session"; // 'session' or 'permanent'
-    addToBlacklist(domain, type).then(() => {
-      sendResponse({ success: true, blacklist: getDomainBlacklist() });
-    });
-    return true;
-  }
-
-  if (request.action === "remove_domain_blacklist") {
-    const domain = request.domain || "";
-    const type = request.type || "permanent";
-    removeFromBlacklist(domain, type).then(() => {
-      sendResponse({ success: true, blacklist: getDomainBlacklist() });
-    });
-    return true;
-  }
-
-  if (request.action === "get_domain_blacklist") {
-    sendResponse(getDomainBlacklist());
-    return true;
-  }
-
-  if (request.action === "is_domain_blacklisted") {
-    const domain = request.domain || "";
-    sendResponse({
-      blacklisted: isDomainBlacklisted(domain),
-      domain,
-    });
-    return true;
-  }
-
   return false;
 });
-
-// ── Entertainment Site Tracking (Simple Alarm-based) ─────────────────
-if (typeof chrome !== "undefined" && chrome.tabs) {
-  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-    if (changeInfo.url) updateTracking(tabId, changeInfo.url);
-  });
-
-  chrome.tabs.onActivated.addListener((activeInfo) => {
-    chrome.tabs.get(activeInfo.tabId, (tab) => {
-      if (tab?.url) updateTracking(activeInfo.tabId, tab.url);
-    });
-  });
-}
-
-async function updateTracking(tabId, url) {
-  if (!url || !url.startsWith("http") || !chrome.alarms) return;
-
-  try {
-    const hostname = new URL(url).hostname.replace("www.", "");
-    const result = await chrome.storage.local.get([
-      "extension_settings",
-      "access_token",
-    ]);
-    const settings = result.extension_settings?.flashcard_popup;
-
-    if (!result.access_token || !settings?.enabled) {
-      chrome.alarms.clear("entertainment_popup");
-      return;
-    }
-
-    const isMatch = settings.entertainment_urls?.some(
-      (item) => (hostname === item.url || hostname.endsWith("." + item.url)) && item.enabled,
-    );
-
-    if (isMatch) {
-      const alarm = await chrome.alarms.get("entertainment_popup");
-      if (!alarm) {
-        // Kiểm tra cooldown: không trigger popup trong vòng 30 phút sau khi vừa học xong
-        const cooldownResult = await chrome.storage.local.get("flashcard_last_completed");
-        const COOLDOWN_MS = 30 * 60 * 1000; // 30 phút
-        if (
-          cooldownResult.flashcard_last_completed &&
-          Date.now() - cooldownResult.flashcard_last_completed < COOLDOWN_MS
-        ) {
-          console.log("[DeepTranslate] Cooldown active, skipping alarm creation.");
-          return;
-        }
-        const waitMinutes = settings.timeout || 5;
-        chrome.alarms.create("entertainment_popup", {
-          delayInMinutes: waitMinutes,
-        });
-        chrome.storage.local.set({ tracking_tab_id: tabId });
-        console.log(
-          `[DeepTranslate] Tracking started for ${hostname}. Alarm in ${waitMinutes}m`,
-        );
-      }
-    } else {
-      chrome.alarms.clear("entertainment_popup");
-    }
-  } catch (e) {
-    if (chrome.alarms) chrome.alarms.clear("entertainment_popup");
-  }
-}
-
-if (typeof chrome !== "undefined" && chrome.alarms) {
-  chrome.alarms.onAlarm.addListener(async (alarm) => {
-    if (alarm.name === "entertainment_popup") {
-      try {
-        const res = await chrome.storage.local.get("tracking_tab_id");
-        if (res.tracking_tab_id) {
-          chrome.tabs
-            .sendMessage(res.tracking_tab_id, {
-              action: "show_flashcard_invite_trigger",
-            })
-            .catch(() => { });
-        }
-      } catch (err) { }
-    }
-  });
-}
 
 

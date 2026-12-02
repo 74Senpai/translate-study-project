@@ -3,6 +3,7 @@ from loguru import logger
 import spacy
 from spacy.tokens import Doc, Span
 from src.config import get_settings
+from src.core.nlp_models import get_shared_spacy_model
 from src.translate.models.analysis_model import (
     AnalysisResponse,
     AnalysisToken,
@@ -28,15 +29,7 @@ class AnalysService:
         self.max_input_size = 500
 
     def _load_spacy(self):
-        model_name = self.name_model
-        try:
-            model = spacy.load(model_name)
-            logger.info(f"SpaCy model '{model_name}' loaded successfully.")
-            return model
-        except Exception as e:
-            logger.warning(
-                f"SpaCy model '{model_name}' could not be loaded: {e}. NLP analysis fallback enabled.")
-            return None
+        return get_shared_spacy_model(self.name_model)
 
     def is_availabel(self) -> bool:
         return self.model is not None

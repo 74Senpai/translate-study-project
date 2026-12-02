@@ -44,19 +44,21 @@ async def lifespan(app: FastAPI):
     # Initialize translation cache
     await TranslationCache(ttl_days=settings.translation_cache_ttl_days).ensure_indexes()
 
-    # Pre-load/Warm up NLP and dictionary services
-    from src.translate.services.translate_service import TranslateService
-    from src.translate.services.analys_service import AnalysService
-    from src.translate.services.typo_service import TypoService
-    from src.translate.services.stats_service import StatsService
-    from src.translate.services.vocab_service import VocabService
+    # Pre-load/Warm up the exact singleton services used by routers
+    from src.translate.routers.translate_router import (
+        get_translate_service,
+        get_analysis_service,
+        get_typo_service,
+        get_stats_service,
+        get_vocab_service,
+    )
 
     logger.info("Warming up translation, NLP, spellcheck, and vocabulary services...")
-    TranslateService()
-    AnalysService()
-    TypoService()
-    StatsService()
-    VocabService()
+    translator = get_translate_service()
+    get_analysis_service()
+    get_typo_service()
+    get_stats_service()
+    get_vocab_service(translator=translator)
     logger.info("Services warmed up and ready.")
 
     yield  # Application execution context

@@ -1,7 +1,8 @@
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Dict, Optional, List
 from loguru import logger
-from src.translate.models.stats_model import WordStatItem
+from src.translate.models.stats_model import WordStatsResponse, WordStatItem
 from src.translate.repositories.supabase_vocab_repository import SupabaseVocabRepository
 
 
@@ -13,11 +14,17 @@ class StatsRepository:
     When user_id is None (guest user), no user-bound records are created.
     """
 
-    def __init__(self, db=None, supabase_repo: Optional[SupabaseVocabRepository] = None):
+    def __init__(
+        self,
+        db=None,
+        supabase_repo: Optional[SupabaseVocabRepository] = None,
+        max_cache_size: int = 1024,
+    ):
         self.db = db
         self.supabase_repo = supabase_repo
-        # Fallback in-memory store
-        self._memory_store: Dict[str, dict] = {}
+        self.max_cache_size = max(16, int(max_cache_size))
+        # Bounded LRU in-memory store
+        self._memory_store: OrderedDict[str, dict] = OrderedDict()
 
     def update_word_occurrence(
         self,
@@ -45,6 +52,11 @@ class StatsRepository:
                 "source_counts": {},
                 "last_seen": last_seen,
             }
+        else:
+            self._memory_store.move_to_end(word_key)
+
+        while len(self._memory_store) > self.max_cache_size:
+            self._memory_store.popitem(last=False)
 
         entry = self._memory_store[word_key]
         entry["total_count"] += 1

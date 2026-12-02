@@ -109,10 +109,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const usernameSpan = document.getElementById("username");
   const avatarBtn = document.getElementById("avatar-btn");
   const userDropdown = document.getElementById("user-dropdown");
-  const settingsBtn = document.getElementById("settings-btn");
   const logoutBtn = document.getElementById("logout-btn");
   const profileBtn = document.getElementById("profile-btn");
-  const savedWordsBtn = document.getElementById("saved-words-btn");
   const copyBtn = document.getElementById("copy-btn");
   const promoBanner = document.getElementById("promo-banner");
 
@@ -434,15 +432,6 @@ document.addEventListener("DOMContentLoaded", () => {
       wordToken.style.color = color;
 
       if (!isColorDisabled) {
-        // Click word to open user's website
-        wordToken.addEventListener("click", () => {
-          window.open(
-            `${CONFIG.APP_URL}?pos=${posType.toLowerCase()}`,
-            "_blank",
-            "noopener,noreferrer",
-          );
-        });
-
         // Show meaning in an accessible tooltip
         const tooltip = document.createElement("div");
         tooltip.className = "word-detail-tooltip";
@@ -494,10 +483,9 @@ document.addEventListener("DOMContentLoaded", () => {
           saveWordToServer(
             {
               word: item.text,
-              meaning_vi: item.meaning || "",
-              phonetic: item.phonetic || "",
-              example_en: "",
-              example_vi: "",
+              personal_translation: item.meaning || "",
+              personal_context: data.original_text || "",
+              ipa: item.phonetic || "",
             },
             saveBtn,
           );
@@ -1052,7 +1040,10 @@ document.addEventListener("DOMContentLoaded", () => {
   async function saveWordToServer(wordData, btnEl) {
     chrome.storage.local.get(["access_token"], async (result) => {
       const token = result.access_token;
-      if (!token) return;
+      if (!token) {
+        showError("Vui lòng đăng nhập để lưu từ vựng!");
+        return;
+      }
       try {
         btnEl.textContent = "…";
         btnEl.disabled = true;
@@ -1096,18 +1087,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (profileBtn) {
     profileBtn.addEventListener("click", () => {
       window.open(CONFIG.APP_URL + "profile", "_blank");
-    });
-  }
-
-  if (savedWordsBtn) {
-    savedWordsBtn.addEventListener("click", () => {
-      window.open(CONFIG.APP_URL + "saved-words", "_blank");
-    });
-  }
-
-  if (settingsBtn) {
-    settingsBtn.addEventListener("click", () => {
-      window.open(CONFIG.APP_URL + "settings", "_blank");
     });
   }
 
@@ -1448,279 +1427,4 @@ document.addEventListener("DOMContentLoaded", () => {
     },
   );
 
-  // ── Flashcard Section ──
-  const flashcardSection = document.getElementById("flashcard-section");
-  const flashcardDoNowBtn = document.getElementById("flashcard-do-now-btn");
-
-  // Helper: hiển thị thông báo lỗi trong popup thay vì alert()
-  function showFlashcardError(msg) {
-    const existing = document.getElementById("flashcard-inline-error");
-    if (existing) existing.remove();
-    if (!flashcardSection) return;
-    const err = document.createElement("div");
-    err.id = "flashcard-inline-error";
-    err.style.cssText =
-      "margin-top:8px;padding:8px 12px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);" +
-      "border-radius:8px;font-size:12px;color:#ef4444;line-height:1.4;";
-    err.textContent = msg;
-    flashcardSection.appendChild(err);
-    // Tự xóa sau 5 giây
-    setTimeout(() => err.remove(), 5000);
-  }
-
-  if (flashcardDoNowBtn) {
-    flashcardDoNowBtn.addEventListener("click", async () => {
-      flashcardDoNowBtn.disabled = true;
-      flashcardDoNowBtn.textContent = "Đang tải...";
-
-      // Lấy tab hiện tại
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const currentTab = tabs[0];
-
-        // Thử gửi message đến content script (chỉ hoạt động nếu trang đã cài đặt)
-        const tryInPagePlayer = () => {
-          if (!currentTab) return Promise.resolve(false);
-          return new Promise((resolve) => {
-            try {
-              chrome.tabs.sendMessage(
-                currentTab.id,
-                { action: "show_flashcard_invite_trigger", force: true },
-                (response) => {
-                  if (chrome.runtime.lastError) {
-                    // Content script không có mặt trên trang này
-                    resolve(false);
-                    return;
-                  }
-                  // Content script phản hồi → player đã được mở trong trang
-                  resolve(true);
-                },
-              );
-            } catch (e) {
-              resolve(false);
-            }
-          });
-        };
-
-        // Fallback: mở flashcard ở tab mới qua session API
-        const openInNewTab = () => {
-          chrome.runtime.sendMessage(
-            { action: "start_extension_session" },
-            (response) => {
-              flashcardDoNowBtn.disabled = false;
-              flashcardDoNowBtn.textContent = "Làm Ngay";
-
-              if (chrome.runtime.lastError || !response) {
-                showFlashcardError("Không thể kết nối. Vui lòng thử lại.");
-                return;
-              }
-
-              if (response.error) {
-                // Lỗi từ server: thường là thiếu từ vựng
-                const msg = response.error.toLowerCase().includes("từ")
-                  ? "Chưa đủ từ vựng để tạo phiên học. Hãy dịch thêm nhiều từ hơn nhé!"
-                  : "Không thể tạo phiên học. Vui lòng thử lại.";
-                showFlashcardError(msg);
-                return;
-              }
-
-              // response.session_id là UUID của phiên học,
-              // response.id là set_id của bộ thẻ
-              const sid = response.session_id;
-              if (sid) {
-                const flashcardUrl = `https://deeptranslate.org/extension/flashcard?session_id=${sid}`;
-                chrome.tabs.create({ url: flashcardUrl });
-              } else {
-                showFlashcardError("Không thể bắt đầu flashcard. Vui lòng thử lại.");
-              }
-            },
-          );
-        };
-
-        tryInPagePlayer().then((handledInPage) => {
-          if (handledInPage) {
-            // In-page player đã được kích hoạt → chỉ cần đóng popup
-            flashcardDoNowBtn.disabled = false;
-            flashcardDoNowBtn.textContent = "Làm Ngay";
-            window.close();
-          } else {
-            // Trang không có content script → mở tab mới
-            openInNewTab();
-          }
-        });
-      });
-    });
-  }
-
-  // ── Notification Section ──
-  const notificationPanel = document.getElementById("notification-panel");
-  const notificationCloseBtn = document.getElementById(
-    "notification-close-btn",
-  );
-  const notificationSnooze1hBtn = document.getElementById(
-    "notification-snooze-1h",
-  );
-  const notificationSnooze3hBtn = document.getElementById(
-    "notification-snooze-3h",
-  );
-  const notificationDisableSiteBtn = document.getElementById(
-    "notification-disable-site-btn",
-  );
-  const notificationContent = document.getElementById("notification-content");
-
-  // Check if notification should be shown
-  async function checkAndShowNotification() {
-    const result = await chrome.storage.local.get([
-      "flashcard_dismissed_at",
-      "flashcard_snooze_until",
-    ]);
-
-    const now = Date.now();
-    const dismissedAt = result.flashcard_dismissed_at || 0;
-    const snoozeUntil = result.flashcard_snooze_until || 0;
-
-    // Don't show if dismissed permanently
-    if (dismissedAt && now - dismissedAt < 24 * 60 * 60 * 1000) {
-      return;
-    }
-
-    // Don't show if snoozed
-    if (snoozeUntil && now < snoozeUntil) {
-      return;
-    }
-
-    // Show notification (in real scenario, this would check server for pending flashcards)
-    if (flashcardSection) {
-      flashcardSection.style.display = "block";
-    }
-    if (notificationPanel) {
-      notificationPanel.style.display = "block";
-      if (notificationContent) {
-        notificationContent.textContent =
-          "Bạn có flashcard mới! Hãy luyện tập để nâng cao vốn từ.";
-      }
-    }
-  }
-
-  if (notificationCloseBtn) {
-    notificationCloseBtn.addEventListener("click", () => {
-      if (notificationPanel) {
-        notificationPanel.style.display = "none";
-      }
-      chrome.storage.local.set({
-        flashcard_dismissed_at: Date.now(),
-      });
-    });
-  }
-
-  if (notificationSnooze1hBtn) {
-    notificationSnooze1hBtn.addEventListener("click", () => {
-      if (notificationPanel) {
-        notificationPanel.style.display = "none";
-      }
-      chrome.storage.local.set({
-        flashcard_snooze_until: Date.now() + 60 * 60 * 1000, // 1 hour
-      });
-    });
-  }
-
-  if (notificationSnooze3hBtn) {
-    notificationSnooze3hBtn.addEventListener("click", () => {
-      if (notificationPanel) {
-        notificationPanel.style.display = "none";
-      }
-      chrome.storage.local.set({
-        flashcard_snooze_until: Date.now() + 3 * 60 * 60 * 1000, // 3 hours
-      });
-    });
-  }
-
-  if (notificationDisableSiteBtn) {
-    notificationDisableSiteBtn.addEventListener("click", async () => {
-      // Get current tab URL to determine domain
-      const tabs = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
-      if (tabs[0]?.url) {
-        try {
-          const url = new URL(tabs[0].url);
-          const domain = url.hostname;
-          // Add to session blacklist (will be cleared on extension reload)
-          const result = await chrome.storage.local.get(
-            "domain_blacklist_session",
-          );
-          const sessionBlacklist = result.domain_blacklist_session || [];
-          if (!sessionBlacklist.includes(domain)) {
-            sessionBlacklist.push(domain);
-            chrome.storage.local.set({
-              domain_blacklist_session: sessionBlacklist,
-            });
-          }
-        } catch (error) {
-          console.error("Error parsing current URL:", error);
-        }
-      }
-      if (notificationPanel) {
-        notificationPanel.style.display = "none";
-      }
-    });
-  }
-
-  // Check notification on load and when settings change
-  checkAndShowNotification();
-  chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-    if (request.action === "settings_changed") {
-      checkAndShowNotification();
-      sendResponse({ received: true });
-      return true;
-    }
-  });
-
-  // Nút "Làm ngay" Flashcard — logic đã được hợp nhất vào block phía trên (flashcardDoNowBtn)
-
-  // 2. Các nút Snooze (Tạm ẩn 1h, 3h)
-  const snoozeButtons = document.querySelectorAll(".snooze-btn[data-hours]");
-  snoozeButtons.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const hours = parseInt(btn.getAttribute("data-hours"));
-      const snoozeUntil = Date.now() + hours * 60 * 60 * 1000;
-
-      // Lưu thời điểm kết thúc cooldown vào storage (background.js sẽ check cái này)
-      chrome.storage.local.set(
-        { flashcard_last_completed: snoozeUntil },
-        () => {
-          alert(`Đã tạm ẩn thông báo nhắc học trong ${hours} giờ.`);
-          window.close();
-        },
-      );
-    });
-  });
-
-  // 3. Nút Tắt tại trang này (Blacklist domain)
-  const disableSiteBtn = document.getElementById("notification-disable-site-btn");
-  if (disableSiteBtn) {
-    disableSiteBtn.addEventListener("click", () => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        if (tabs[0]) {
-          const url = new URL(tabs[0].url);
-          const domain = url.hostname.replace("www.", "");
-
-          // Gửi message tới background để add vào blacklist
-          chrome.runtime.sendMessage(
-            {
-              action: "add_domain_blacklist",
-              domain: domain,
-              type: "permanent",
-            },
-            (response) => {
-              if (response.success) {
-                alert(`DeepTranslate đã được tắt tại: ${domain}`);
-                window.close();
-              }
-            },
-          );
-        }
-      });
-    });
-  }
 });

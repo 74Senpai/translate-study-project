@@ -93,8 +93,12 @@ export default function FlashcardManagement() {
               <h3 className="text-lg font-bold text-slate-800 m-0 line-clamp-2">
                 {set.title}
               </h3>
-              <span className="bg-indigo-50 text-indigo-600 text-[0.65rem] font-black px-2 py-1 rounded-lg uppercase tracking-wider">
-                {set.cards?.length || 0} CARDS
+              <span className="bg-indigo-50 text-indigo-600 text-[0.65rem] font-black px-2 py-1 rounded-lg uppercase tracking-wider shrink-0">
+                {set.is_dynamic ||
+                set.set_type === "user_dynamic" ||
+                set.set_type === "system_dynamic"
+                  ? `${set.settings?.total_cards || 20}/LƯỢT`
+                  : `${set.card_count ?? set.cards?.length ?? 0} CARDS`}
               </span>
             </div>
             {set.description && (

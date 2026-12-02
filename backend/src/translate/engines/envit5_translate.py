@@ -1,4 +1,5 @@
 import asyncio
+import os
 from datetime import datetime
 from typing import List, Optional, Union
 import torch
@@ -109,6 +110,7 @@ class EnViT5Engine(TranslateEngine):
                 if torch.cuda.is_available():
                     _cached_model.cuda()
                 else:
+                    torch.set_num_threads(min(4, os.cpu_count() or 4))
                     _cached_model.to(_cached_device)
 
                 _cached_model.eval()
@@ -137,31 +139,37 @@ class EnViT5Engine(TranslateEngine):
         source_lang: Optional[str] = None,
         target_lang: Optional[str] = None,
         clean_output: bool = True,
+        batch_size: int = 8,
     ) -> List[str]:
         if not texts or self.model is None or self.tokenizer is None:
             return texts
 
         # EnViT5 requires source language prefix "vi: <text>" or "en: <text>"
         formatted_inputs = [self._format_input(t, source_lang) for t in texts]
+        decoded: List[str] = []
 
-        # Tokenize with padding=True as specified in VietAI configuration
-        tokenized = self.tokenizer(
-            formatted_inputs,
-            return_tensors="pt",
-            padding=True,
-            truncation=True,
-            max_length=self.max_length,
-        )
-
-        input_ids = tokenized.input_ids.to(self.device)
-
-        with torch.no_grad():
-            outputs = self.model.generate(
-                input_ids,
+        # Process in bounded mini-batches to avoid peak tensor RAM spikes on CPU
+        step = max(1, int(batch_size))
+        for start in range(0, len(formatted_inputs), step):
+            chunk_inputs = formatted_inputs[start:start + step]
+            tokenized = self.tokenizer(
+                chunk_inputs,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
                 max_length=self.max_length,
             )
 
-        decoded = self.tokenizer.batch_decode(outputs, skip_special_tokens=True)
+            input_ids = tokenized.input_ids.to(self.device)
+
+            with torch.inference_mode():
+                outputs = self.model.generate(
+                    input_ids,
+                    max_length=self.max_length,
+                )
+
+            decoded.extend(self.tokenizer.batch_decode(outputs, skip_special_tokens=True))
+            del tokenized, input_ids, outputs
 
         if clean_output:
             return [self._clean_translated_text(item, target_lang) for item in decoded]
