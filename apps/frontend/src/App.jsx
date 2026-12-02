@@ -8,6 +8,7 @@ import FlashcardListPage from "@/pages/FlashcardListPage";
 import FlashcardPlayerPage from "@/pages/FlashcardPlayerPage";
 import SettingsPage from "@/pages/SettingsPage";
 import ExtensionLoginPage from "@/pages/ExtensionLoginPage";
+import PrivacyPolicyPage from "@/pages/PrivacyPolicyPage";
 import ProtectedRoute from "@/components/auth/ProtectedRoute";
 import PublicRoute from "@/components/auth/PublicRoute";
 import { useAuth } from "@/hooks/useAuth";
@@ -61,6 +62,7 @@ export default function App() {
         <Route path="/403" element={<ErrorPage code={403} />} />
         <Route path="/500" element={<ErrorPage code={500} />} />
         <Route path="/extension-login" element={<ExtensionLoginPage />} />
+        <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
 
         {/* Auth Routes (Guest Only) */}
         <Route
