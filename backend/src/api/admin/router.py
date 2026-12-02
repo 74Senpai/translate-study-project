@@ -94,6 +94,28 @@ async def update_user_role(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.delete("/users/{user_id}")
+async def delete_user(
+    user_id: str,
+    admin=Depends(require_admin),
+):
+    """Quản trị viên xóa tài khoản và dữ liệu liên quan của người dùng."""
+    client = get_system_client()
+    admin_id = admin.get("sub") or admin.get("id")
+    if admin_id == user_id:
+        raise HTTPException(status_code=400, detail="Bạn không thể xóa chính tài khoản quản trị viên này.")
+
+    try:
+        client.auth.admin.delete_user(user_id)
+        invalidate_user_roles_cache(user_id)
+        return {"message": "Tài khoản và dữ liệu liên quan đã được xóa.", "user_id": user_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting user {user_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Không thể xóa tài khoản: {str(e)}")
+
+
 @router.post("/dictionary/cleanup")
 async def cleanup_dictionary(admin=Depends(require_admin)):
     """Dọn dẹp các từ hoặc senses không hợp lệ."""

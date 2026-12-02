@@ -38,6 +38,7 @@ import {
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import axiosInstance from "@/services/axiosInstance";
+import useAuthStore from "@/store/authStore";
 
 const WORDS_PAGE_SIZE = 25;
 
@@ -54,6 +55,7 @@ export default function MyProfilePage() {
   const [editUsername, setEditUsername] = useState("");
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const fileInputRef = useRef(null);
 
   // Personal Words State
@@ -655,6 +657,30 @@ export default function MyProfilePage() {
     }
   };
 
+  const handleDeleteAccount = async () => {
+    if (
+      !window.confirm(
+        "Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản? Toàn bộ hồ sơ, từ vựng, thống kê và dữ liệu flashcard liên quan sẽ bị xóa.",
+      )
+    ) {
+      return;
+    }
+
+    setDeletingAccount(true);
+    try {
+      await axiosInstance.delete("/auth/account");
+      useAuthStore.getState().clearAuth();
+      window.location.href = "/login?account_deleted=true";
+    } catch (err) {
+      console.error("Delete account error:", err);
+      showToast(
+        err.response?.data?.detail || "Không thể xóa tài khoản.",
+        "error",
+      );
+      setDeletingAccount(false);
+    }
+  };
+
   // Open Word Modal for Add
   const openAddWordModal = () => {
     setEditingWord(null);
@@ -1020,6 +1046,31 @@ export default function MyProfilePage() {
               </span>
             </div>
           </div>
+        </section>
+
+        {/* Account deletion */}
+        <section className="bg-white rounded-3xl border border-rose-200 shadow-sm p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-black text-slate-900 m-0">
+              Xóa tài khoản
+            </h2>
+            <p className="text-xs text-slate-500 font-medium mt-1.5 m-0">
+              Xóa vĩnh viễn tài khoản và toàn bộ dữ liệu cá nhân liên quan.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleDeleteAccount}
+            disabled={deletingAccount}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors cursor-pointer disabled:cursor-not-allowed"
+          >
+            {deletingAccount ? (
+              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <Trash2 className="w-4 h-4" />
+            )}
+            {deletingAccount ? "Đang xóa..." : "Xóa tài khoản"}
+          </button>
         </section>
 
         {/* 2. Section: Chọn Leitner Box để làm Flashcard */}

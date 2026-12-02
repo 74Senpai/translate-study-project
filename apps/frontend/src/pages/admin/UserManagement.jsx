@@ -6,6 +6,7 @@ import {
   ShieldCheck,
   Search,
   Filter,
+  Trash2,
 } from "lucide-react";
 import axiosInstance from "@/services/axiosInstance";
 import { useAuth } from "@/hooks/useAuth";
@@ -65,6 +66,24 @@ export default function UserManagement() {
       notify.success("User role updated successfully");
     } catch (err) {
       notify.error(err.response?.data?.detail || "Failed to update role");
+    }
+  };
+
+  const handleDeleteUser = async (targetUser) => {
+    if (
+      !window.confirm(
+        `Bạn có chắc chắn muốn xóa tài khoản ${targetUser.email || targetUser.display_name || targetUser.id}? Toàn bộ dữ liệu liên quan sẽ bị xóa vĩnh viễn.`,
+      )
+    ) {
+      return;
+    }
+
+    try {
+      await axiosInstance.delete(`/admin/users/${targetUser.id}`);
+      setUsers(users.filter((u) => u.id !== targetUser.id));
+      notify.success("Đã xóa tài khoản người dùng.");
+    } catch (err) {
+      notify.error(err.response?.data?.detail || "Không thể xóa tài khoản người dùng.");
     }
   };
 
@@ -241,23 +260,35 @@ export default function UserManagement() {
                         </div>
                       </td>
                       <td className="px-6 py-4 text-right">
-                        {canChangeRole(u) ? (
-                          <select
-                            className="text-sm font-bold bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3 py-1.5 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all cursor-pointer"
-                            value={u.roles?.[0] || "USER"}
-                            onChange={(e) =>
-                              handleRoleChange(u.id, e.target.value)
-                            }
-                          >
-                            {getAvailableRolesForTarget(u).map((role) => (
-                              <option key={role} value={role}>
-                                {role}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="text-xs text-slate-400 italic">No permission</span>
-                        )}
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {canChangeRole(u) ? (
+                            <select
+                              className="text-sm font-bold bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3 py-1.5 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition-all cursor-pointer"
+                              value={u.roles?.[0] || "USER"}
+                              onChange={(e) =>
+                                handleRoleChange(u.id, e.target.value)
+                              }
+                            >
+                              {getAvailableRolesForTarget(u).map((role) => (
+                                <option key={role} value={role}>
+                                  {role}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-xs text-slate-400 italic">No permission</span>
+                          )}
+                          {u.id !== currentUser?.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(u)}
+                              className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
+                              title="Xóa tài khoản"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

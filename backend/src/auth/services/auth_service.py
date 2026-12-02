@@ -153,3 +153,16 @@ class AuthService():
             "roles": roles,
             "is_admin": "ADMIN" in roles,
         }
+
+    def delete_account(self, user_id: str):
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Xác thực người dùng không hợp lệ.")
+
+        try:
+            self.repo.delete_user(user_id)
+        except Exception as exc:
+            logger.error(f"Failed to delete account {user_id}: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail="Không thể xóa tài khoản. Vui lòng thử lại.",
+            )

@@ -37,3 +37,6 @@ class AuthRepo():
 
     def refresh_token(self, token: str):
         return self.user.auth.refresh_session(token)
+
+    def delete_user(self, user_id: str):
+        return self.admin.auth.admin.delete_user(user_id)

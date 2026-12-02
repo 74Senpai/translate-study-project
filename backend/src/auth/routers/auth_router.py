@@ -56,3 +56,15 @@ async def get_me(
     service: AuthService = Depends(get_auth_service)
 ):
     return service.user_auth(user=user)
+
+
+@router.delete("/account")
+async def delete_account(
+    response: Response,
+    user=Depends(get_current_user),
+    service: AuthService = Depends(get_auth_service),
+):
+    user_id = user.get("sub") or user.get("id")
+    service.delete_account(user_id)
+    response.delete_cookie("refresh_token")
+    return {"message": "Tài khoản và dữ liệu liên quan đã được xóa."}

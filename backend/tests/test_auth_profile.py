@@ -64,3 +64,29 @@ def test_upsert_profile_rejects_blank_email():
         assert str(error) == "A valid email is required to create a user profile."
     else:
         raise AssertionError("A blank email must not be written to profiles.")
+
+
+def test_delete_user_calls_supabase_auth_admin():
+    class FakeAdminAuth:
+        def __init__(self):
+            self.deleted_user_id = None
+
+        def delete_user(self, user_id):
+            self.deleted_user_id = user_id
+            return {"id": user_id}
+
+    class FakeAuth:
+        def __init__(self):
+            self.admin = FakeAdminAuth()
+
+    class DeleteClient:
+        def __init__(self):
+            self.auth = FakeAuth()
+
+    client = DeleteClient()
+    repo = AuthRepo(admin=client, user=FakeClient())
+
+    result = repo.delete_user("187dba07-0ba8-46ae-9786-fac9cfab313c")
+
+    assert result == {"id": "187dba07-0ba8-46ae-9786-fac9cfab313c"}
+    assert client.auth.admin.deleted_user_id == "187dba07-0ba8-46ae-9786-fac9cfab313c"
