@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from supabase import Client
 
 from src.config import get_settings
+from src.translate.manager.translate_engine_manager import get_translate_engine_manager
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Pydantic Output Models (dùng làm response_schema cho Gemini Structured Output)
@@ -30,6 +31,10 @@ class WordVerificationItem(BaseModel):
 
 class WordVerificationResponse(BaseModel):
     items: List[WordVerificationItem]
+
+
+class WordMeaningFallback(BaseModel):
+    meaning_vi: str = Field(description="Nghĩa tiếng Việt chính xác và ngắn gọn của từ")
 
 
 class SuggestedTheme(BaseModel):
@@ -411,6 +416,7 @@ class AIVocabAssistant:
             "  * Legitimate, correctly spelled English words or recognized compounds.\n"
             "  * Possesses a clear, distinct lexical definition and part of speech.\n"
             "  * Provide accurate, concise Vietnamese translation 'primary_meaning_vi' and IPA.\n"
+            "  * NEVER leave 'primary_meaning_vi' empty for a valid word: use the context-specific meaning when context is provided, otherwise use its most common meaning.\n"
             "- SAI (is_valid = false, has_meaning = false):\n"
             "  * Misspelled words or typos (e.g. 'computr', 'definately').\n"
             "  * Incomplete fragments from partial copy-paste (e.g. 'goo', 'af', 'aftern', 'afterno', 'afternon').\n"
@@ -438,6 +444,43 @@ class AIVocabAssistant:
             "CRITICAL: Return exactly one item per word in the input. Do not omit any word, even if invalid."
         )
         return prompt
+
+    async def _resolve_missing_meaning(
+        self,
+        word: str,
+        context: Optional[str] = None,
+    ) -> str:
+        context_line = (
+            f'Use this sentence to select the meaning: "{context.strip()}"'
+            if context and context.strip()
+            else "There is no sentence context; use the word's most common meaning."
+        )
+        prompt = (
+            "You are an English-Vietnamese dictionary. Return one concise Vietnamese meaning "
+            "for this valid English word. Prefer the meaning that fits the sentence when given; "
+            "otherwise return the most common meaning. Do not return an explanation or an empty meaning.\n"
+            f"Word: {word}\n"
+            f"{context_line}"
+        )
+
+        result = self._call_gemini_structured(prompt, WordMeaningFallback)
+        if isinstance(result, dict):
+            meaning = str(result.get("meaning_vi") or "").strip()
+            if meaning and meaning.casefold() != word.casefold():
+                return meaning
+
+        try:
+            translated = await get_translate_engine_manager().translate(
+                source="en",
+                text=word,
+                target_lang="vi",
+            )
+        except Exception as e:
+            logger.warning(f"AIVerify: Không thể tạo nghĩa dự phòng cho từ '{word}': {e}")
+            return ""
+
+        meaning = str(translated or "").strip()
+        return meaning if meaning and meaning.casefold() != word.casefold() else ""
 
     # ──────────────────────────────────────────────────────────────────────────
     # HELPER: Gom nhóm theo domain từ vựng (dùng cho analyze_user_proficiency)
@@ -662,8 +705,14 @@ class AIVocabAssistant:
 
         # 3. Gom nhóm ngữ cảnh và chia batch cho các từ hợp lệ cần gửi AI
         batches: List[Dict[str, Any]] = []
+        context_by_word: Dict[str, str] = {}
         if clean_target_words:
             context_to_words, standalone_words = self._group_words_by_user_context(user_id, clean_target_words, client)
+            context_by_word = {
+                word.lower(): context
+                for context, words in context_to_words.items()
+                for word in words
+            }
 
             shared_groups_count = len([ws for ws in context_to_words.values() if len(ws) > 1])
             single_context_count = len([ws for ws in context_to_words.values() if len(ws) == 1])
@@ -723,7 +772,7 @@ class AIVocabAssistant:
                     "word": w_lower,
                     "is_valid": is_alphabetic,
                     "has_meaning": is_alphabetic,
-                    "primary_meaning_vi": "Từ vựng (chờ xác thực thêm)" if is_alphabetic else "",
+                    "primary_meaning_vi": "",
                     "ipa": "",
                     "part_of_speech": "noun",
                     "definition_en": "",
@@ -734,6 +783,17 @@ class AIVocabAssistant:
 
             is_valid = bool(item.get("is_valid", False) and item.get("has_meaning", False))
             status_str = "verified" if is_valid else "no_meaning"
+
+            if is_valid and not str(item.get("primary_meaning_vi") or "").strip():
+                meaning = await self._resolve_missing_meaning(
+                    w_lower,
+                    context=context_by_word.get(w_lower),
+                )
+                if not meaning:
+                    raise RuntimeError(
+                        f"AIVerify: Không thể xác định nghĩa tiếng Việt cho từ hợp lệ '{w_lower}'."
+                    )
+                item["primary_meaning_vi"] = meaning
 
             # Đảm bảo nếu SAI thì definition_vi tuyệt đối để trống '' (không giải thích lý do)
             if not is_valid:
