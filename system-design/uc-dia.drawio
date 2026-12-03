@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" pages="14">
+<mxfile host="app.diagrams.net" pages="15">
   <diagram name="uc-tong-quat" id="EezT0VMzchorUU5BGZjp">
     <mxGraphModel dx="1414" dy="727" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
@@ -3117,6 +3117,217 @@
         <UserObject label="" mermaidId="e:Complete-&gt;End#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=0.99;entryX=0.64;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="gUZB3n5ZF67c3_aaOjbI-31">
           <mxCell edge="1" parent="gUZB3n5ZF67c3_aaOjbI-1" source="gUZB3n5ZF67c3_aaOjbI-15" style="rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0;exitY=0.5;entryX=1;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;entryDx=0;entryDy=0;exitDx=0;exitDy=0;edgeStyle=orthogonalEdgeStyle;curveGeometry=1;" target="gUZB3n5ZF67c3_aaOjbI-6">
             <mxGeometry relative="1" x="0.0005" as="geometry" />
+          </mxCell>
+        </UserObject>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="b57imKmXRBh2Si-13jKx" name="Page-15">
+    <mxGraphModel dx="3535" dy="1818" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <UserObject label="" mermaidData="{&#xa;  &quot;data&quot;: &quot;flowchart TD\n    Start((Bắt đầu)) --&gt; Open[\&quot;Creator / Manager chọn Tạo mới hoặc Sửa bộ thẻ\&quot;]\n    Open --&gt; Config[\&quot;Cấu hình thông tin chung, quyền truy cập, giới hạn lượt &amp; dạng bài\&quot;]\n    Config --&gt; TypeCheck{\&quot;Loại bộ thẻ?\&quot;}\n\n    TypeCheck --&gt;|Bộ thẻ động| DynCfg[\&quot;Cấu hình số thẻ mỗi phiên &amp; tiêu chí lọc từ\&quot;]\n    DynCfg --&gt; SaveClick\n\n    TypeCheck --&gt;|Bộ thẻ cố định| Source{\&quot;Cách thêm thẻ?\&quot;}\n    Source --&gt;|Thủ công| Manual[\&quot;Nhập trực tiếp từ, nghĩa, gợi ý &amp; dạng bài\&quot;]\n    Source --&gt;|Tạo bằng AI| AIGen[\&quot;Nhập chủ đề, độ khó, số lượng → AI sinh thẻ\&quot;]\n    Source --&gt;|Lấy từ kho từ| Import[\&quot;Chọn từ Kho hệ thống / Thư viện cá nhân → tạo thẻ\&quot;]\n\n    Manual --&gt; More{\&quot;Tiếp tục thêm/sửa thẻ?\&quot;}\n    AIGen --&gt; More\n    Import --&gt; More\n    More --&gt;|Có| Source\n    More --&gt;|Không| SaveClick[\&quot;Nhấn Lưu (Publish / Update)\&quot;]\n\n    SaveClick --&gt; Valid{\&quot;Dữ liệu &amp; quyền hợp lệ?\&quot;}\n    Valid --&gt;|Không| Err[\&quot;Hiển thị cảnh báo lỗi để chỉnh sửa\&quot;] --&gt; Config\n    Valid --&gt;|Có| Persist[\&quot;Lưu bộ thẻ &amp; danh sách thẻ vào cơ sở dữ liệu\&quot;]\n    Persist --&gt; Done[\&quot;Thông báo lưu thành công\&quot;] --&gt; End(((Kết thúc)))&quot;,&#xa;  &quot;config&quot;: null,&#xa;  &quot;version&quot;: &quot;12&quot;&#xa;}" id="zjD8qZGklFyniYPu4_cj-1">
+          <mxCell connectable="0" parent="1" style="group;transparentBounds=1;editIcon=1;lockedGroup=0;groupPadding=10;" vertex="1">
+            <mxGeometry as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Bắt đầu" mermaidId="n:Start" mermaidBaseStyle="ellipse;html=1;aspect=fixed;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Bắt đầu" id="zjD8qZGklFyniYPu4_cj-2">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="ellipse;html=1;aspect=fixed;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="184" width="184" x="49" y="40" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Creator / Manager chọn Tạo mới hoặc Sửa bộ thẻ" mermaidId="n:Open" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Creator / Manager chọn Tạo mới hoặc Sửa bộ thẻ" id="zjD8qZGklFyniYPu4_cj-3">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="108" width="152" x="330" y="90" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Cấu hình thông tin chung, quyền truy cập, giới hạn lượt &amp; dạng bài" mermaidId="n:Config" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Cấu hình thông tin chung, quyền truy cập, giới hạn lượt &amp; dạng bài" id="zjD8qZGklFyniYPu4_cj-4">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="129" width="152" x="579" y="90" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Loại bộ thẻ?" mermaidId="n:TypeCheck" mermaidBaseStyle="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Loại bộ thẻ?" id="zjD8qZGklFyniYPu4_cj-5">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="208" width="208" x="487" y="280" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Cấu hình số thẻ mỗi phiên &amp; tiêu chí lọc từ" mermaidId="n:DynCfg" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Cấu hình số thẻ mỗi phiên &amp; tiêu chí lọc từ" id="zjD8qZGklFyniYPu4_cj-6">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="20" y="1030" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Nhấn Lưu (Publish / Update)" mermaidId="n:SaveClick" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Nhấn Lưu (Publish / Update)" id="zjD8qZGklFyniYPu4_cj-7">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="172" y="1240" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Cách thêm thẻ?" mermaidId="n:Source" mermaidBaseStyle="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Cách thêm thẻ?" id="zjD8qZGklFyniYPu4_cj-8">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="208" width="208" x="270" y="550" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Nhập trực tiếp từ, nghĩa, gợi ý &amp; dạng bài" mermaidId="n:Manual" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Nhập trực tiếp từ, nghĩa, gợi ý &amp; dạng bài" id="zjD8qZGklFyniYPu4_cj-9">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="130" y="860" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Nhập chủ đề, độ khó, số lượng → AI sinh thẻ" mermaidId="n:AIGen" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Nhập chủ đề, độ khó, số lượng → AI sinh thẻ" id="zjD8qZGklFyniYPu4_cj-10">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="310" y="860" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Chọn từ Kho hệ thống / Thư viện cá nhân → tạo thẻ" mermaidId="n:Import" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Chọn từ Kho hệ thống / Thư viện cá nhân → tạo thẻ" id="zjD8qZGklFyniYPu4_cj-11">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="108" width="152" x="510" y="860" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Tiếp tục thêm/sửa thẻ?" mermaidId="n:More" mermaidBaseStyle="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Tiếp tục thêm/sửa thẻ?" id="zjD8qZGklFyniYPu4_cj-12">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="208" width="208" x="330" y="1030" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Dữ liệu &amp; quyền hợp lệ?" mermaidId="n:Valid" mermaidBaseStyle="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Dữ liệu &amp; quyền hợp lệ?" id="zjD8qZGklFyniYPu4_cj-13">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="rhombus;html=1;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="208" width="208" x="144" y="1380" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Hiển thị cảnh báo lỗi để chỉnh sửa" mermaidId="n:Err" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Hiển thị cảnh báo lỗi để chỉnh sửa" id="zjD8qZGklFyniYPu4_cj-14">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="500" y="1370" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Lưu bộ thẻ &amp; danh sách thẻ vào cơ sở dữ liệu" mermaidId="n:Persist" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Lưu bộ thẻ &amp; danh sách thẻ vào cơ sở dữ liệu" id="zjD8qZGklFyniYPu4_cj-15">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="87" width="152" x="144" y="1670" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Thông báo lưu thành công" mermaidId="n:Done" mermaidBaseStyle="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Thông báo lưu thành công" id="zjD8qZGklFyniYPu4_cj-16">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="html=1;whiteSpace=wrap;strokeWidth=2;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;labelWidth=120;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="67" width="152" x="390" y="1680" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Kết thúc" mermaidId="n:End" mermaidBaseStyle="ellipse;html=1;shape=doubleEllipse;aspect=fixed;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;" mermaidBaseValue="Kết thúc" id="zjD8qZGklFyniYPu4_cj-17">
+          <mxCell parent="zjD8qZGklFyniYPu4_cj-1" style="ellipse;html=1;shape=doubleEllipse;aspect=fixed;strokeWidth=2;whiteSpace=wrap;fillColor=#ffffff;strokeColor=#28253D;fontColor=#28253D;fontFamily=Recursive;fontSize=14;shadow=1;shadowColor=#000000;shadowOffsetX=4;shadowOffsetY=4;shadowBlur=0;shadowOpacity=6;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" vertex="1">
+            <mxGeometry height="176" width="176" x="660" y="1625.5" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Start-&gt;Open#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-18">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-2" style="rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;exitDx=0;exitDy=0;edgeStyle=orthogonalEdgeStyle;curveGeometry=1;entryDx=0;entryDy=0;" target="zjD8qZGklFyniYPu4_cj-3">
+            <mxGeometry relative="1" x="0.276" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Open-&gt;Config#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-19">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;entryDx=0;entryDy=0;exitDx=0;exitDy=0;" target="zjD8qZGklFyniYPu4_cj-4">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Config-&gt;TypeCheck#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.36;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-20">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-4" style="rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.36;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;edgeStyle=orthogonalEdgeStyle;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-5">
+            <mxGeometry relative="1" x="-0.0036" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Bộ thẻ động" mermaidId="e:TypeCheck-&gt;DynCfg#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.35;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Bộ thẻ động" id="zjD8qZGklFyniYPu4_cj-21">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0;exitY=0.5;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;exitDx=0;exitDy=0;" target="zjD8qZGklFyniYPu4_cj-6">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:DynCfg-&gt;SaveClick#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.36;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-22">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-6" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.36;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-7">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Bộ thẻ cố định" mermaidId="e:TypeCheck-&gt;Source#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.65;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Bộ thẻ cố định" id="zjD8qZGklFyniYPu4_cj-23">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-5" style="rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.5;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;exitDx=0;exitDy=0;edgeStyle=orthogonalEdgeStyle;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-8">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Thủ công" mermaidId="e:Source-&gt;Manual#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.23;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Thủ công" id="zjD8qZGklFyniYPu4_cj-24">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-8" style="rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.23;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;edgeStyle=orthogonalEdgeStyle;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-9">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Tạo bằng AI" mermaidId="e:Source-&gt;AIGen#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.41;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Tạo bằng AI" id="zjD8qZGklFyniYPu4_cj-25">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.41;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-10">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Lấy từ kho từ" mermaidId="e:Source-&gt;Import#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.59;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Lấy từ kho từ" id="zjD8qZGklFyniYPu4_cj-26">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.59;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-11">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Manual-&gt;More#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.23;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-27">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-9" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.23;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-12">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:AIGen-&gt;More#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.41;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-28">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-10" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.41;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-12">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Import-&gt;More#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.59;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-29">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-11" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=1;entryX=0.59;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-12">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="Có" mermaidId="e:More-&gt;Source#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.77;exitY=0;entryX=0.77;entryY=1;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Có" id="zjD8qZGklFyniYPu4_cj-30">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;exitDx=0;exitDy=0;entryDx=0;entryDy=0;" target="zjD8qZGklFyniYPu4_cj-8">
+            <mxGeometry relative="1" x="-0.1149" as="geometry">
+              <Array as="points">
+                <mxPoint x="720" y="1134" />
+                <mxPoint x="720" y="654" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="Không" mermaidId="e:More-&gt;SaveClick#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.5;exitY=1;entryX=0.65;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Không" id="zjD8qZGklFyniYPu4_cj-31">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.5;exitY=1;entryX=1;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;entryDx=0;entryDy=0;" target="zjD8qZGklFyniYPu4_cj-7">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:SaveClick-&gt;Valid#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=0.99;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-32">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-7" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=0.99;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" target="zjD8qZGklFyniYPu4_cj-13">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="Không" mermaidId="e:Valid-&gt;Err#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.65;exitY=1;entryX=0.35;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Không" id="zjD8qZGklFyniYPu4_cj-33">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-13" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.65;exitY=1;entryX=0;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;entryDx=0;entryDy=0;" target="zjD8qZGklFyniYPu4_cj-14">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Err-&gt;Config#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.64;exitY=0;entryX=0.64;entryY=1;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-34">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-14" style="rounded=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=1;exitY=0.5;entryX=1;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;entryDx=0;entryDy=0;edgeStyle=orthogonalEdgeStyle;exitDx=0;exitDy=0;" target="zjD8qZGklFyniYPu4_cj-4">
+            <mxGeometry relative="1" x="0.1407" as="geometry">
+              <Array as="points">
+                <mxPoint x="780" y="1413.5" />
+                <mxPoint x="780" y="154.5" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="Có" mermaidId="e:Valid-&gt;Persist#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.35;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="Có" id="zjD8qZGklFyniYPu4_cj-35">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-13" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.35;exitY=1;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;" target="zjD8qZGklFyniYPu4_cj-15">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Persist-&gt;Done#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=0.99;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-36">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-15" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=1;exitY=0.5;entryX=0;entryY=0.5;strokeWidth=2;targetPerimeterSpacing=4;exitDx=0;exitDy=0;entryDx=0;entryDy=0;curveGeometry=1;" target="zjD8qZGklFyniYPu4_cj-16">
+            <mxGeometry relative="1" x="-0.4826" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:Done-&gt;End#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=0.5;exitY=0.99;entryX=0.5;entryY=0;strokeWidth=2;targetPerimeterSpacing=4;" mermaidBaseValue="" id="zjD8qZGklFyniYPu4_cj-37">
+          <mxCell edge="1" parent="zjD8qZGklFyniYPu4_cj-1" source="zjD8qZGklFyniYPu4_cj-16" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=0;startArrow=none;endArrow=block;endSize=8;jumpStyle=arc;jumpSize=12;strokeColor=#000000;exitX=1;exitY=0.5;strokeWidth=2;targetPerimeterSpacing=4;exitDx=0;exitDy=0;" target="zjD8qZGklFyniYPu4_cj-17">
+            <mxGeometry relative="1" x="-0.4152" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
           </mxCell>
         </UserObject>
       </root>
