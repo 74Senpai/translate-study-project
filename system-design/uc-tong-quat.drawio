@@ -1,0 +1,218 @@
+<mxfile host="app.diagrams.net" modified="2026-12-02T02:25:00.000Z" agent="AI Studio" version="24.7.17" pages="1">
+  <diagram name="uc-tong-quat-chuan" id="uc-tong-quat-chuan-01">
+    <mxGraphModel dx="1420" dy="820" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1200" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- System Boundary -->
+        <mxCell id="sys_boundary" value="Hệ thống DeepTranslate (Web &amp; Extension)" style="rounded=0;whiteSpace=wrap;html=1;verticalAlign=top;align=center;fontStyle=1;fontSize=15;fillColor=#f8fafc;strokeColor=#334155;strokeWidth=2;spacingTop=10;" vertex="1" parent="1">
+          <mxGeometry x="180" y="20" width="830" height="650" as="geometry" />
+        </mxCell>
+
+        <!-- Actors (Left) -->
+        <mxCell id="actor_guest" value="Khách (Guest)" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="55" y="155" width="30" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="actor_user" value="Người dùng (User)" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="55" y="470" width="30" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- Actors (Right) -->
+        <mxCell id="actor_admin" value="Admin" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="155" width="30" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="actor_staff" value="CREATOR / MANAGER" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="385" width="30" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- Actor Generalizations (Hollow triangle) -->
+        <mxCell id="gen_user_guest" style="endArrow=block;endFill=0;endSize=10;html=1;rounded=0;strokeWidth=1.5;strokeColor=#334155;" edge="1" parent="1" source="actor_user" target="actor_guest">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="gen_admin_staff" style="endArrow=block;endFill=0;endSize=10;html=1;rounded=0;strokeWidth=1.5;strokeColor=#334155;" edge="1" parent="1" source="actor_admin" target="actor_staff">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="gen_staff_user" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;endFill=0;endSize=10;html=1;rounded=0;strokeWidth=1.5;strokeColor=#334155;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="actor_staff" target="actor_user">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1110" y="705" />
+              <mxPoint x="70" y="705" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Use Cases: Column 1 (Core Guest & User) -->
+        <mxCell id="uc_login" value="Đăng nhập&lt;br&gt;(Google OAuth)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="220" y="65" width="165" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_translate" value="Dịch văn bản&lt;br&gt;(EN ↔ VI)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="220" y="165" width="165" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_flashcard" value="Học thẻ ghi nhớ&lt;br&gt;(Flashcard công khai)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="220" y="295" width="165" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_vocab" value="Lưu &amp; Quản lý&lt;br&gt;kho từ cá nhân" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="220" y="445" width="165" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_profile" value="Quản lý hồ sơ &amp;&lt;br&gt;Cài đặt giọng đọc TTS" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="220" y="565" width="165" height="65" as="geometry" />
+        </mxCell>
+
+        <!-- Use Cases: Column 2 (Extensions & Specializations) -->
+        <mxCell id="uc_spell" value="Kiểm tra chính tả" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="65" width="180" height="50" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_grammar" value="Phân tích ngữ pháp &amp;&lt;br&gt;từ loại (POS, SVO)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="135" width="180" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_wsd" value="Tra nghĩa ngữ cảnh&lt;br&gt;(WSD) &amp; Phiên âm IPA" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="210" width="180" height="55" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_fc_private" value="Tham gia &amp; học Flashcard&lt;br&gt;không công khai (Mã mời)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="295" width="185" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_leitner_study" value="Ôn tập ngắt quãng&lt;br&gt;theo Leitner Box (1–5)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="375" width="185" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_ai_vocab" value="AI xác thực từ vựng &amp;&lt;br&gt;Phân tích trình độ CEFR" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="465" width="185" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_ext_sync" value="Đồng bộ phiên sang&lt;br&gt;Chrome Extension" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="495" y="565" width="185" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- Use Cases: Column 3 (Staff & Admin) -->
+        <mxCell id="uc_admin_users" value="Quản lý người dùng &amp;&lt;br&gt;Phân quyền (RBAC)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="780" y="95" width="195" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_admin_leitner" value="Cài đặt Leitner Box&lt;br&gt;toàn hệ thống" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="780" y="195" width="195" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_admin_maint" value="Bảo trì dữ liệu&lt;br&gt;(Phiên học, Từ điển)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="780" y="290" width="195" height="60" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_cms_fc" value="Quản lý Flashcard&lt;br&gt;(CMS)" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="780" y="385" width="195" height="65" as="geometry" />
+        </mxCell>
+
+        <mxCell id="uc_ai_fc" value="Sinh thẻ Flashcard&lt;br&gt;bằng AI" style="ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;strokeWidth=1.5;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="780" y="505" width="195" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- Actor-to-UseCase Associations (Solid lines, NO arrowheads) -->
+        <mxCell id="assoc_guest_login" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_guest" target="uc_login">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_guest_trans" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_guest" target="uc_translate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_guest_fc" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_guest" target="uc_flashcard">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="assoc_user_vocab" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_user" target="uc_vocab">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_user_profile" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_user" target="uc_profile">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_user_fc_priv" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_user" target="uc_fc_private">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="160" y="425" />
+              <mxPoint x="435" y="425" />
+              <mxPoint x="465" y="340" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="assoc_user_leitner" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_user" target="uc_leitner_study">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="160" y="425" />
+              <mxPoint x="435" y="425" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="assoc_staff_cms" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_staff" target="uc_cms_fc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="assoc_admin_users" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_admin" target="uc_admin_users">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_admin_leitner" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_admin" target="uc_admin_leitner">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="assoc_admin_maint" style="endArrow=none;html=1;rounded=0;strokeColor=#334155;" edge="1" parent="1" source="actor_admin" target="uc_admin_maint">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- <<extend>> Relationships (Dashed line, open arrow pointing TO base Use Case) -->
+        <mxCell id="ext_spell_trans" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_spell" target="uc_translate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_grammar_trans" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_grammar" target="uc_translate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_wsd_trans" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_wsd" target="uc_translate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ext_vocab_trans" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="uc_vocab" target="uc_translate">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="195" y="478" />
+              <mxPoint x="195" y="195" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="ext_priv_fc" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_fc_private" target="uc_flashcard">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ext_leitner_fc" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_leitner_study" target="uc_flashcard">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ext_ai_vocab" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_ai_vocab" target="uc_vocab">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ext_sync_login" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="uc_ext_sync" target="uc_login">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="720" y="595" />
+              <mxPoint x="720" y="40" />
+              <mxPoint x="303" y="40" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="ext_aifc_cms" value="&lt;&lt;extend&gt;&gt;" style="dashed=1;endArrow=open;endFill=0;endSize=8;html=1;rounded=0;strokeColor=#64748b;fontSize=11;labelBackgroundColor=#f8fafc;" edge="1" parent="1" source="uc_ai_fc" target="uc_cms_fc">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
   "name": "DeepTranslate",
-  "version": "1.0.1",
+  "version": "1.0.0",
   "description": "Dịch và phân tích ngữ pháp tiếng Anh tức thì",
 
   "permissions": [
     "storage",
-    "alarms",
     "sidePanel",
     "activeTab",
     "identity",
+    "alarms",
     "tabs"
   ],
 
@@ -68,5 +68,6 @@
   },
 
   "author": "DeepTranslate Project",
-  "homepage_url": "https://deeptranslate.org"
+  "homepage_url": "https://deeptranslate.org",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2sMFt/iEeyrF0xwlwfEPUAgxKLp/TacY412oPXeMF+Ft/Ig0jvLOrC71qEGglUmE+zwBai7Z/JfhL06EVxnaxSYYNRfJxauxrVs4OHN0MG9+DhI54i96wJkcc6XKWAC/iYPD5wvnbdQWjGmdBDKPobusbRjKvPxHdR0B6GmH54VRByQ2oQbKbCPRnqlJvLyD/wXxGqT0JQUg4jY6VRM6AWfmL877Nm+hqSIhozZHxa4f4P6o0gKq2v8njqHCfhaka+bVi5mXoIPwXg0wAgpr7xgOXZ0PMkxsj1jYeVDnW7qIW4/vFzSVV4wR/yRGLVsNFxQDtEvROn7WMA0xyPBmcwIDAQAB"
 }

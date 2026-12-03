@@ -1,6 +1,6 @@
 from typing import List, Optional, Dict, Any, Union
 from datetime import datetime
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LeitnerConfig(BaseModel):
@@ -363,11 +363,23 @@ class SessionCompletedResponse(BaseModel):
 
 
 class AIGenerateRequest(BaseModel):
+    model_config = {"extra": "ignore"}
+
     prompt: str
-    count: int = 10
+    count: int = Field(default=10, ge=1, le=300)
     difficulty: List[str] = ["medium"]
     task_types: List[str] = ["choice", "fill", "complete"]
     include_hint: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_hint_alias(cls, data: Any):
+        if isinstance(data, dict):
+            if "include_hint" not in data and "hint" in data:
+                data = dict(data)
+                data["include_hint"] = bool(data["hint"])
+        return data
+
 
 
 class JoinPrivateSetRequest(BaseModel):

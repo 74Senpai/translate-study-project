@@ -144,14 +144,8 @@ export default function AuthPage() {
         </div>
         <div className="mt-10 pt-8 border-t border-slate-100 text-center">
           <p className="text-slate-400 text-sm">
-            Bằng cách tiếp tục, bạn đồng ý với Điều khoản và{" "}
-            <Link
-              to="/privacy-policy"
-              className="font-bold text-blue-600 hover:text-blue-800"
-            >
-              Chính sách quyền riêng tư
-            </Link>{" "}
-            của chúng tôi.
+            Bằng cách tiếp tục, bạn đồng ý với Điều khoản và Chính sách của
+            chúng tôi.
           </p>
         </div>
       </div>

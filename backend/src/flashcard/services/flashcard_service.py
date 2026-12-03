@@ -1120,10 +1120,14 @@ class FlashcardService:
         self,
         limit: int = 200,
         src: Optional[str] = None,
-        dest: Optional[str] = None
+        dest: Optional[str] = None,
+        offset: int = 0,
+        search: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Lấy dữ liệu từ điển và các senses từ database để phục vụ import tạo thẻ flashcard."""
-        return await self.repo.get_dictionary_cache(limit=limit, src=src, dest=dest)
+        return await self.repo.get_dictionary_cache(
+            limit=limit, src=src, dest=dest, offset=offset, search=search
+        )
 
     async def cleanup_old_sessions(self) -> Dict[str, Any]:
         """Dọn dẹp các session flashcard cũ quá 7 ngày."""

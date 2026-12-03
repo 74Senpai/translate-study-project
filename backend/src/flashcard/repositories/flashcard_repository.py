@@ -1522,53 +1522,159 @@ class FlashcardRepository:
         self,
         limit: int = 200,
         src: Optional[str] = None,
-        dest: Optional[str] = None
+        dest: Optional[str] = None,
+        offset: int = 0,
+        search: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Truy vấn kho senses & words từ database để làm từ điển tham khảo khởi tạo thẻ flashcard.
+        - Lọc bỏ các từ không hợp lệ (invalid / no_meaning / has_meaning=False) và các sense thiếu meaning_vi
+        - Khử trùng lặp theo word_text (ưu tiên từ đã xác thực và có example_en)
+        - Hỗ trợ tìm kiếm (search), phân trang (offset) và giới hạn lớn (> 1000)
         """
-        items: List[Dict[str, Any]] = []
+        target_limit = max(1, min(5000, int(limit or 200)))
+        start_offset = max(0, int(offset or 0))
+        clean_search = (search or "").strip()
+
+        by_word: Dict[str, Dict[str, Any]] = {}
+
+        def _ingest_sense_rows(rows: List[Dict[str, Any]]) -> None:
+            for row in rows:
+                word_obj = row.get("words") or {}
+                word_text = str(word_obj.get("word_text") or "").strip()
+                meaning_vi = str(row.get("meaning_vi") or "").strip()
+                if not word_text or not meaning_vi:
+                    continue
+
+                val_status = str(word_obj.get("validation_status") or "unverified").lower()
+                has_m = word_obj.get("has_meaning")
+                is_val = bool(word_obj.get("is_validated", False))
+                if val_status in ("no_meaning", "invalid") or has_m is False:
+                    continue
+
+                w_key = word_text.lower()
+                candidate = {
+                    "id": str(row.get("id") or f"sense_{w_key}"),
+                    "word": word_text,
+                    "meaning_vi": meaning_vi,
+                    "ipa": row.get("ipa"),
+                    "part_of_speech": row.get("part_of_speech"),
+                    "definition_en": row.get("definition_en"),
+                    "definition_vi": row.get("definition_vi"),
+                    "example_en": row.get("example_en"),
+                    "audio_url": row.get("audio_url"),
+                    "is_validated": is_val,
+                    "_score": (2 if is_val else 0) + (1 if str(row.get("example_en") or "").strip() else 0),
+                }
+                existing = by_word.get(w_key)
+                if not existing or candidate["_score"] > existing["_score"]:
+                    by_word[w_key] = candidate
+
         if self.supabase:
             try:
-                res = await self._run(
-                    lambda: self.supabase.table("senses").select(
-                        "id, meaning_vi, ipa, part_of_speech, definition_en, definition_vi, example_en, audio_url, words(word_text)"
-                    ).limit(limit).execute()
+                cols = (
+                    "id, meaning_vi, ipa, part_of_speech, definition_en, definition_vi, example_en, audio_url, "
+                    "words(word_text, is_validated, validation_status, has_meaning)"
                 )
-                if res and res.data:
-                    for row in res.data:
-                        word_obj = row.get("words") or {}
-                        word_text = word_obj.get("word_text") or ""
-                        if word_text:
-                            items.append({
-                                "id": row.get("id"),
-                                "word": word_text,
-                                "meaning_vi": row.get("meaning_vi") or "",
-                                "ipa": row.get("ipa"),
-                                "part_of_speech": row.get("part_of_speech"),
-                                "definition_en": row.get("definition_en"),
-                                "definition_vi": row.get("definition_vi"),
-                                "example_en": row.get("example_en"),
-                                "audio_url": row.get("audio_url"),
-                            })
+
+                if clean_search:
+                    # Tìm theo cả word_text lẫn meaning_vi
+                    matched_word_ids: List[Any] = []
+                    try:
+                        w_q = self.supabase.table("words").select("id")
+                        if hasattr(w_q, "ilike"):
+                            w_res = await self._run(
+                                lambda: w_q.ilike("word_text", f"%{clean_search}%").limit(target_limit).execute()
+                            )
+                            if w_res and w_res.data:
+                                matched_word_ids = [r["id"] for r in w_res.data if r.get("id")]
+                    except Exception as we:
+                        logger.debug(f"Dictionary cache word search notice: {we}")
+
+                    if matched_word_ids:
+                        s_by_word_q = self.supabase.table("senses").select(cols).in_("word_id", matched_word_ids[:200])
+                        if hasattr(s_by_word_q, "not_"):
+                            s_by_word_q = s_by_word_q.not_.is_("meaning_vi", "null")
+                        s_w_res = await self._run(lambda: s_by_word_q.limit(target_limit * 2).execute())
+                        if s_w_res and s_w_res.data:
+                            _ingest_sense_rows(s_w_res.data)
+
+                    if len(by_word) < target_limit:
+                        s_by_m_q = self.supabase.table("senses").select(cols)
+                        if hasattr(s_by_m_q, "ilike"):
+                            s_by_m_q = s_by_m_q.ilike("meaning_vi", f"%{clean_search}%")
+                        s_m_res = await self._run(lambda: s_by_m_q.limit(target_limit * 2).execute())
+                        if s_m_res and s_m_res.data:
+                            _ingest_sense_rows(s_m_res.data)
+                else:
+                    # Phân trang để tránh giới hạn 1000 dòng/query của PostgREST và đủ sau khi khử trùng lặp
+                    cur_offset = start_offset
+                    page_size = min(1000, max(200, target_limit * 2))
+                    max_pages = 6
+                    for _ in range(max_pages):
+                        def _fetch_page(_off=cur_offset, _sz=page_size):
+                            q = self.supabase.table("senses").select(cols)
+                            if hasattr(q, "not_"):
+                                q = q.not_.is_("meaning_vi", "null")
+                            if hasattr(q, "range"):
+                                return q.range(_off, _off + _sz - 1).execute()
+                            return q.limit(_sz).execute()
+
+                        res = await self._run(_fetch_page)
+                        rows = (res.data if res else None) or []
+                        if not rows:
+                            break
+                        _ingest_sense_rows(rows)
+                        if len(by_word) >= target_limit or len(rows) < page_size:
+                            break
+                        cur_offset += len(rows)
             except Exception as e:
                 logger.warning(f"Error fetching dictionary cache from Supabase: {e}")
 
-        # Fallback mẫu nếu DB chưa có từ
-        if not items:
+        items: List[Dict[str, Any]] = []
+        for entry in by_word.values():
+            entry.pop("_score", None)
+            if clean_search:
+                s_low = clean_search.lower()
+                if s_low not in entry["word"].lower() and s_low not in entry["meaning_vi"].lower():
+                    continue
+            items.append(entry)
+
+        # Fallback mẫu nếu DB chưa có từ (không áp dụng nếu đang tìm kiếm không khớp)
+        if not items and not clean_search and start_offset == 0:
             sample_words = [
                 ("abandon", "từ bỏ", "/əˈbændən/", "to leave a place, thing, or person forever"),
+                ("achieve", "đạt được", "/əˈtʃiːv/", "to succeed in finishing something or reaching an aim"),
+                ("analyze", "phân tích", "/ˈænəlaɪz/", "to study or examine something in detail"),
+                ("benefit", "lợi ích", "/ˈbenɪfɪt/", "a helpful or good effect"),
                 ("capable", "có khả năng", "/ˈkeɪpəbl/", "having the ability, power, or qualities to do something"),
+                ("clarify", "làm rõ", "/ˈklærəfaɪ/", "to make something clearer or easier to understand"),
+                ("coherent", "mạch lạc, chặt chẽ", "/koʊˈhɪrənt/", "clear and carefully considered"),
+                ("collaborate", "hợp tác", "/kəˈlæbəreɪt/", "to work with someone else for a special purpose"),
+                ("demonstrate", "chứng minh, minh họa", "/ˈdemənstreɪt/", "to show or make something clear"),
                 ("diversity", "sự đa dạng", "/daɪˈvɜːrsəti/", "a range of different things or people"),
                 ("efficient", "hiệu quả", "/ɪˈfɪʃnt/", "working well and not wasting time or energy"),
+                ("evaluate", "đánh giá", "/ɪˈvæljueɪt/", "to judge or calculate the quality or value of something"),
+                ("expand", "mở rộng", "/ɪkˈspænd/", "to increase in size, number, or importance"),
                 ("flexible", "linh hoạt", "/ˈfleksəbl/", "able to change or be changed easily"),
+                ("focus", "tập trung", "/ˈfoʊkəs/", "to give a lot of attention to one particular person or thing"),
                 ("generate", "tạo ra, sinh ra", "/ˈdʒenəreɪt/", "to produce or cause something to exist"),
                 ("highlight", "làm nổi bật", "/ˈhaɪlaɪt/", "to attract attention to or emphasize something"),
                 ("implement", "thực thi, áp dụng", "/ˈɪmplɪment/", "to start using a plan or system"),
+                ("improve", "cải thiện", "/ɪmˈpruːv/", "to get better, or to make something better"),
+                ("innovate", "đổi mới", "/ˈɪnəveɪt/", "to introduce changes and new ideas"),
                 ("justify", "biện minh, chứng minh", "/ˈdʒʌstɪfaɪ/", "to give or to be a good reason for"),
                 ("knowledge", "kiến thức", "/ˈnɒlɪdʒ/", "understanding of or information about a subject"),
+                ("maintain", "duy trì", "/meɪnˈteɪn/", "to continue to have or keep in good condition"),
+                ("optimize", "tối ưu hóa", "/ˈɑːptɪmaɪz/", "to make something as good as possible"),
+                ("priority", "sự ưu tiên", "/praɪˈɔːrəti/", "something that is very important and must be dealt with first"),
+                ("reliable", "đáng tin cậy", "/rɪˈlaɪəbl/", "that can be trusted to do something well"),
+                ("resolve", "giải quyết", "/rɪˈzɑːlv/", "to solve or end a problem or difficulty"),
+                ("significant", "đáng kể, quan trọng", "/sɪɡˈnɪfɪkənt/", "important or noticeable"),
+                ("strategy", "chiến lược", "/ˈstrætədʒi/", "a detailed plan for achieving success"),
+                ("sustainable", "bền vững", "/səˈsteɪnəbl/", "able to continue over a period of time"),
             ]
-            for w, m, ipa, def_en in sample_words[:limit]:
+            for w, m, ipa, def_en in sample_words[:target_limit]:
                 items.append({
                     "id": f"sample_{w}",
                     "word": w,
@@ -1580,7 +1686,7 @@ class FlashcardRepository:
                     "audio_url": None,
                 })
 
-        return items
+        return items[:target_limit]
 
     async def persist_card_definitions_vi(self, updates: List[Dict[str, Any]]) -> None:
         """

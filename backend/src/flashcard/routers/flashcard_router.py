@@ -61,12 +61,14 @@ async def update_repetition_config(
 @router.get("/dictionary-cache", response_model=List[Dict[str, Any]])
 async def get_dictionary_cache(
     limit: int = 200,
+    offset: int = 0,
+    search: Optional[str] = None,
     src: Optional[str] = None,
     dest: Optional[str] = None,
     user: Optional[dict] = Depends(get_optional_current_user)
 ):
     """Lấy danh sách từ vựng & senses từ database để phục vụ khởi tạo / import thẻ flashcard."""
-    return await service.get_dictionary_cache(limit=limit, src=src, dest=dest)
+    return await service.get_dictionary_cache(limit=limit, offset=offset, search=search, src=src, dest=dest)
 
 
 @router.get("/user-leitner-stats", response_model=Dict[str, Any])

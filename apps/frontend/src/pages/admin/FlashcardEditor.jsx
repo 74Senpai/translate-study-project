@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   Layers,
@@ -44,34 +44,77 @@ const DIFFICULTY_LEVELS = [
   },
 ];
 
-const generateCardFromVocab = (vocabItem, allVocabs) => {
-  const word = vocabItem.word;
-  const meaning = vocabItem.meaning_vi || "Undefined";
+const resolveVocabMeaning = (item) =>
+  (
+    item?.meaning_vi ||
+    item?.personal_translation ||
+    item?.default_meaning ||
+    item?.meaning ||
+    ""
+  ).trim();
+
+const normalizeVocabList = (rawData) => {
+  const list = Array.isArray(rawData)
+    ? rawData
+    : rawData?.items || rawData?.words || [];
+  if (!Array.isArray(list)) return [];
+
+  const seen = new Set();
+  const normalized = [];
+  for (const item of list) {
+    const word = (item?.word || "").trim();
+    const meaning_vi = resolveVocabMeaning(item);
+    if (!word || !meaning_vi) continue;
+    if (
+      item?.validation_status === "no_meaning" ||
+      item?.validation_status === "invalid" ||
+      item?.has_meaning === false
+    ) {
+      continue;
+    }
+    const key = word.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({
+      ...item,
+      id: item?.id || item?.sense_id || `vocab_${key}`,
+      word,
+      meaning_vi,
+    });
+  }
+  return normalized;
+};
+
+const generateCardFromVocab = (vocabItem, allVocabs, defaultTimer = 15) => {
+  const word = (vocabItem.word || "").trim();
+  const meaning = resolveVocabMeaning(vocabItem) || "Undefined";
   const len = word.length;
 
   let difficulty = "medium";
-  let timer = 10;
+  let timer = defaultTimer || 15;
   let points = 10;
 
   if (len < 5) {
     difficulty = "easy";
-    timer = 5;
     points = 5;
   } else if (len > 8) {
     difficulty = "hard";
-    timer = 15;
     points = 15;
   }
 
   // 1. Choices Distractors
-  const otherMeanings = allVocabs
-    .filter((v) => v.word !== word)
-    .map((v) => v.meaning_vi)
-    .filter((m) => m && m !== meaning);
+  const otherMeanings = Array.from(
+    new Set(
+      (allVocabs || [])
+        .filter((v) => (v.word || "").trim().toLowerCase() !== word.toLowerCase())
+        .map((v) => resolveVocabMeaning(v))
+        .filter((m) => m && m.toLowerCase() !== meaning.toLowerCase()),
+    ),
+  );
 
   // Fallback if not enough vocabs
   while (otherMeanings.length < 3) {
-    otherMeanings.push("Từ sai " + (otherMeanings.length + 1));
+    otherMeanings.push("Nghĩa khác " + (otherMeanings.length + 1));
   }
 
   const shuffledMeanings = [...otherMeanings]
@@ -84,32 +127,40 @@ const generateCardFromVocab = (vocabItem, allVocabs) => {
 
   // 2. Complete Patterns
   const patterns = [];
-  for (let i = 0; i < 4; i++) {
-    const targetBlankCount = Math.max(
-      1,
-      Math.floor(len * (Math.random() * (0.5 - 0.3) + 0.3)),
-    );
-    const indices = Array.from({ length: len }, (_, k) => k)
-      .sort(() => 0.5 - Math.random())
-      .slice(0, targetBlankCount);
+  if (len >= 2) {
+    for (let i = 0; i < 4; i++) {
+      const targetBlankCount = Math.max(
+        1,
+        Math.floor(len * (Math.random() * (0.5 - 0.3) + 0.3)),
+      );
+      const indices = Array.from({ length: len }, (_, k) => k)
+        .sort(() => 0.5 - Math.random())
+        .slice(0, targetBlankCount);
 
-    let displayText = "";
-    const blanks = [];
-    for (let j = 0; j < len; j++) {
-      if (indices.includes(j)) {
-        displayText += "_";
-        blanks.push(word[j]);
-      } else {
-        displayText += word[j];
+      let displayText = "";
+      const blanks = [];
+      for (let j = 0; j < len; j++) {
+        if (indices.includes(j)) {
+          displayText += "_";
+          blanks.push(word[j]);
+        } else {
+          displayText += word[j];
+        }
       }
+      patterns.push({ display_text: displayText, blanks });
     }
-    patterns.push({ display_text: displayText, blanks });
   }
 
   return {
     id: Math.random().toString(36).substr(2, 9),
     word,
     meaning,
+    ipa: vocabItem.ipa || "",
+    context: vocabItem.example_en || vocabItem.context || "",
+    definition_en: vocabItem.definition_en || "",
+    definition_vi: vocabItem.definition_vi || "",
+    hint: vocabItem.definition_vi || vocabItem.definition_en || "",
+    sense_id: vocabItem.sense_id || (vocabItem.id && !String(vocabItem.id).startsWith("sample_") ? String(vocabItem.id) : undefined),
     question: "",
     difficulty,
     timer,
@@ -117,7 +168,7 @@ const generateCardFromVocab = (vocabItem, allVocabs) => {
     tasks: {
       choice: { enabled: true, multiple: false, options },
       fill: { enabled: true, answers: [word] },
-      complete: { enabled: true, patterns },
+      complete: { enabled: patterns.length > 0, patterns },
     },
   };
 };
@@ -152,6 +203,18 @@ const convertLocalInputToUTC = (localStr) => {
   }
 };
 
+const buildVocabEndpoint = (source, limit, offset = 0, search = "") => {
+  const base =
+    source === "vocab" ? "/user/words" : "/flashcards/dictionary-cache";
+  const params = new URLSearchParams();
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  if (search && search.trim()) {
+    params.set("search", search.trim());
+  }
+  return `${base}?${params.toString()}`;
+};
+
 import { useNotify } from "@/hooks/useNotify";
 
 export default function FlashcardEditor() {
@@ -160,12 +223,17 @@ export default function FlashcardEditor() {
   const notify = useNotify();
   const [loading, setLoading] = useState(id && id !== "new");
   const [saving, setSaving] = useState(false);
-  
+
   const showToast = (message, type = "info") => {
     if (type === "error") notify.error(message);
     else if (type === "success") notify.success(message);
     else notify.info(message);
   };
+
+  const showToastRef = useRef(showToast);
+  useEffect(() => {
+    showToastRef.current = showToast;
+  });
 
   const [setInfo, setSetInfo] = useState({
     title: "",
@@ -216,62 +284,68 @@ export default function FlashcardEditor() {
   const [vocabLoading, setVocabLoading] = useState(false);
   const [selectedVocabIds, setSelectedVocabIds] = useState([]);
   const [importSearch, setImportSearch] = useState("");
-  const [importSource, setImportSource] = useState("vocab"); // 'vocab' or 'dict'
-  const [importLang, setImportLang] = useState("all"); // 'all', 'en-vi', 'vi-en'
-
-  const fetchSet = async () => {
-    try {
-      const { data } = await axiosInstance.get(`/flashcards/${id}`);
-      // Ensure data settings exists and has all required properties
-      const isDyn =
-        data.is_dynamic ??
-        (data.set_type === "user_dynamic" || data.set_type === "system_dynamic");
-      data.is_dynamic = isDyn;
-      if (data.settings) {
-        if (!data.settings.reset_time) {
-          data.settings.reset_time = "07:00";
-        }
-        if (data.settings.per_card_timer == null) {
-          data.settings.per_card_timer = 15;
-        }
-        if (!data.settings.time_limit_mode) {
-          data.settings.time_limit_mode = "per_card";
-        }
-        if (data.settings.total_cards == null) {
-          data.settings.total_cards = 20;
-        }
-      } else {
-        data.settings = {
-          total_cards: 20,
-          allowed_task_types: ["choice", "fill", "complete"],
-          time_limit_mode: "per_card",
-          per_card_timer: 15,
-          total_time_limit: null,
-          daily_limit: 5,
-          reset_time: "07:00",
-          event_start_at: null,
-          event_end_at: null,
-        };
-      }
-      if (data.cards && Array.isArray(data.cards)) {
-        data.cards = data.cards.map((c) => ({
-          ...c,
-          id: c.id || `card_${Math.random().toString(36).substr(2, 9)}`,
-        }));
-      }
-      setSetInfo(data);
-    } catch (err) {
-      console.error(err);
-      showToast("Failed to load flashcard set", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [importSource, setImportSource] = useState("dict"); // 'dict' (system) or 'vocab' (personal)
 
   useEffect(() => {
-    if (id && id !== "new") {
-      fetchSet();
-    }
+    if (!id || id === "new") return;
+    let cancelled = false;
+    const loadSet = async () => {
+      try {
+        const { data } = await axiosInstance.get(`/flashcards/${id}`);
+        if (cancelled) return;
+        // Ensure data settings exists and has all required properties
+        const isDyn =
+          data.is_dynamic ??
+          (data.set_type === "user_dynamic" || data.set_type === "system_dynamic");
+        data.is_dynamic = isDyn;
+        if (data.settings) {
+          if (!data.settings.reset_time) {
+            data.settings.reset_time = "07:00";
+          }
+          if (data.settings.per_card_timer == null) {
+            data.settings.per_card_timer = 15;
+          }
+          if (!data.settings.time_limit_mode) {
+            data.settings.time_limit_mode = "per_card";
+          }
+          if (data.settings.total_cards == null) {
+            data.settings.total_cards = 20;
+          }
+        } else {
+          data.settings = {
+            total_cards: 20,
+            allowed_task_types: ["choice", "fill", "complete"],
+            time_limit_mode: "per_card",
+            per_card_timer: 15,
+            total_time_limit: null,
+            daily_limit: 5,
+            reset_time: "07:00",
+            event_start_at: null,
+            event_end_at: null,
+          };
+        }
+        if (data.cards && Array.isArray(data.cards)) {
+          data.cards = data.cards.map((c) => ({
+            ...c,
+            id: c.id || `card_${Math.random().toString(36).substr(2, 9)}`,
+          }));
+        }
+        setSetInfo(data);
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) {
+          showToastRef.current("Failed to load flashcard set", "error");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+    loadSet();
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   const handleAddCard = () => {
@@ -320,100 +394,196 @@ export default function FlashcardEditor() {
     }
   };
 
-  const fetchVocab = async () => {
-    setVocabLoading(true);
-    try {
-      let endpoint =
-        importSource === "vocab"
-          ? "/user/words?limit=200"
-          : "/flashcards/dictionary-cache?limit=200";
-
-      if (importSource === "dict" && importLang !== "all") {
-        const [src, dest] = importLang.split("-");
-        endpoint += `&src=${src}&dest=${dest}`;
-      }
-
-      const { data } = await axiosInstance.get(endpoint);
-      const words = importSource === "vocab" ? data.words || [] : data;
-      setVocabList(words);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setVocabLoading(false);
-    }
-  };
-
   useEffect(() => {
-    if (showImportModal) {
-      fetchVocab();
-    }
-  }, [showImportModal, importSource, importLang]);
+    if (!showImportModal) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      if (cancelled) return;
+      setVocabLoading(true);
+      try {
+        const endpoint = buildVocabEndpoint(importSource, 200, 0, importSearch);
+        const { data } = await axiosInstance.get(endpoint);
+        if (!cancelled) {
+          setVocabList(normalizeVocabList(data));
+        }
+      } catch (err) {
+        console.error(err);
+        if (!cancelled) {
+          setVocabList([]);
+          showToastRef.current("Không thể tải danh sách từ vựng.", "error");
+        }
+      } finally {
+        if (!cancelled) {
+          setVocabLoading(false);
+        }
+      }
+    }, importSearch ? 300 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showImportModal, importSource, importSearch]);
 
   const handleImportSelected = () => {
-    const selected = vocabList.filter((v) => selectedVocabIds.includes(v.id));
-    const newCards = selected.map((v) => generateCardFromVocab(v, vocabList));
+    const existingSet = new Set(
+      (setInfo.cards || []).map((c) => (c.word || "").trim().toLowerCase()),
+    );
+    const selected = vocabList.filter(
+      (v) =>
+        selectedVocabIds.includes(v.id) &&
+        !existingSet.has((v.word || "").trim().toLowerCase()),
+    );
+    if (selected.length === 0) {
+      showToast("Các từ đã chọn đều đã có trong bộ thẻ.", "info");
+      return;
+    }
+    const defaultTimer = setInfo.settings?.per_card_timer ?? 15;
+    const newCards = selected.map((v) =>
+      generateCardFromVocab(v, vocabList, defaultTimer),
+    );
     setSetInfo({ ...setInfo, cards: [...setInfo.cards, ...newCards] });
+    showToast(`Đã nhập ${newCards.length} thẻ từ vựng!`, "success");
     setShowImportModal(false);
     setSelectedVocabIds([]);
   };
 
   const handleAIGenerate = async () => {
-    if (!aiPrompt.trim()) return showToast("Vui lòng nhập chủ đề (Prompt)!", "error");
+    if (!aiPrompt.trim())
+      return showToast("Vui lòng nhập chủ đề (Prompt)!", "error");
     setAiLoading(true);
     try {
-      const { data } = await axiosInstance.post("/flashcards/generate-ai", {
-        prompt: aiPrompt,
-        difficulty: aiDifficulty,
-        task_types: aiTaskTypes,
-        count: aiCount,
-        hint: aiHint,
-      });
-      if (data && data.length > 0) {
-        setSetInfo({ ...setInfo, cards: [...setInfo.cards, ...data] });
+      const { data } = await axiosInstance.post(
+        "/flashcards/generate-ai",
+        {
+          prompt: aiPrompt,
+          difficulty: aiDifficulty,
+          task_types: aiTaskTypes,
+          count: aiCount,
+          include_hint: aiHint,
+          hint: aiHint,
+        },
+        { timeout: 180000 },
+      );
+      if (Array.isArray(data) && data.length > 0) {
+        const updatedCards = [...(setInfo.cards || []), ...data];
+        setSetInfo({
+          ...setInfo,
+          cards: updatedCards,
+        });
+        setCurrentPage(Math.ceil(updatedCards.length / cardsPerPage));
         setShowAIModal(false);
         setAiPrompt("");
+        showToast(
+          `Đã tạo thành công ${data.length} thẻ flashcard bằng AI!`,
+          "success",
+        );
       } else {
         showToast(
-          "AI không trả về thẻ nào hoặc yêu cầu bị từ chối do vi phạm bảo mật (Prompt Injection).",
-          "error"
+          "AI không trả về thẻ nào hoặc yêu cầu bị từ chối.",
+          "error",
         );
       }
     } catch (err) {
       console.error(err);
-      showToast("Lỗi khi tạo thẻ bằng AI. Có thể do quá tải hoặc kết nối mạng.", "error");
+      showToast(
+        "Lỗi khi tạo thẻ bằng AI. Có thể do quá tải hoặc kết nối mạng.",
+        "error",
+      );
     } finally {
       setAiLoading(false);
     }
   };
 
   const handleAutoImport = async (count) => {
+    const targetCount = Math.max(1, parseInt(count, 10) || 1);
     setVocabLoading(true);
     try {
-      let endpoint =
-        importSource === "vocab"
-          ? `/user/words?limit=${count}`
-          : `/flashcards/dictionary-cache?limit=${count}`;
+      const existingWords = new Set(
+        (setInfo.cards || []).map((c) => (c.word || "").trim().toLowerCase()),
+      );
+      const collected = [];
+      const seenNew = new Set();
 
-      if (importSource === "dict" && importLang !== "all") {
-        const [src, dest] = importLang.split("-");
-        endpoint += `&src=${src}&dest=${dest}`;
+      if (importSource === "dict") {
+        const requestLimit = Math.min(
+          5000,
+          Math.max(200, targetCount + existingWords.size + 100),
+        );
+        const endpoint = buildVocabEndpoint(
+          "dict",
+          requestLimit,
+          0,
+          importSearch,
+        );
+        const { data } = await axiosInstance.get(endpoint);
+        const normalized = normalizeVocabList(data);
+        for (const item of normalized) {
+          const key = item.word.toLowerCase();
+          if (!existingWords.has(key) && !seenNew.has(key)) {
+            seenNew.add(key);
+            collected.push(item);
+          }
+        }
+      } else {
+        const pageSize = 200;
+        let offset = 0;
+        for (let page = 0; page < 15 && collected.length < targetCount; page++) {
+          const endpoint = buildVocabEndpoint(
+            "vocab",
+            pageSize,
+            offset,
+            importSearch,
+          );
+          const { data } = await axiosInstance.get(endpoint);
+          const rawList = Array.isArray(data)
+            ? data
+            : data?.items || data?.words || [];
+          const normalized = normalizeVocabList(rawList);
+
+          for (const item of normalized) {
+            const key = item.word.toLowerCase();
+            if (!existingWords.has(key) && !seenNew.has(key)) {
+              seenNew.add(key);
+              collected.push(item);
+            }
+          }
+
+          if (!Array.isArray(rawList) || rawList.length < pageSize) {
+            break;
+          }
+          offset += rawList.length;
+        }
       }
 
-      const { data } = await axiosInstance.get(endpoint);
-      const words = importSource === "vocab" ? data.words || [] : data;
+      if (collected.length === 0) {
+        showToast(
+          importSource === "dict"
+            ? "Không tìm thấy thêm từ mới nào trong kho hệ thống."
+            : "Không tìm thấy thêm từ mới nào trong thư viện cá nhân.",
+          "info",
+        );
+        return;
+      }
 
-      const available = words.filter(
-        (v) => !setInfo.cards.some((c) => c.word === v.word),
-      );
-      const toImport = available
+      const toImport = collected
         .sort(() => 0.5 - Math.random())
-        .slice(0, count);
-      const newCards = toImport.map((v) => generateCardFromVocab(v, words));
-      setSetInfo({ ...setInfo, cards: [...setInfo.cards, ...newCards] });
+        .slice(0, targetCount);
+      const distractorPool = collected.length >= 4 ? collected : [...collected, ...vocabList];
+      const defaultTimer = setInfo.settings?.per_card_timer ?? 15;
+      const newCards = toImport.map((v) =>
+        generateCardFromVocab(v, distractorPool, defaultTimer),
+      );
+      const updatedCards = [...(setInfo.cards || []), ...newCards];
+      setSetInfo({ ...setInfo, cards: updatedCards });
+      setCurrentPage(Math.ceil(updatedCards.length / cardsPerPage));
+      showToast(
+        `Đã nhập ${newCards.length} thẻ từ ${importSource === "dict" ? "kho hệ thống" : "thư viện cá nhân"}!`,
+        "success",
+      );
       setShowImportModal(false);
     } catch (err) {
       console.error(err);
-      showToast("Failed to auto-import words. Please check limit.", "error");
+      showToast("Không thể tự động nhập từ vựng. Vui lòng thử lại.", "error");
     } finally {
       setVocabLoading(false);
     }
@@ -958,18 +1128,21 @@ export default function FlashcardEditor() {
           <div className="flex items-center gap-3">
             <button
               onClick={() => setShowAIModal(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-purple-500 to-indigo-600 text-white hover:from-purple-600 hover:to-indigo-700 font-bold rounded-xl transition-all shadow-md shadow-indigo-200"
+              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-purple-500 to-indigo-600 text-white hover:from-purple-600 hover:to-indigo-700 font-bold rounded-xl transition-all shadow-md shadow-indigo-200 cursor-pointer"
             >
               <Sparkles className="w-4 h-4 text-purple-100" />
               <span>Tạo bằng AI</span>
             </button>
 
             <button
-              onClick={() => setShowImportModal(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 font-bold rounded-xl transition-all border border-indigo-100"
+              onClick={() => {
+                setSelectedVocabIds([]);
+                setShowImportModal(true);
+              }}
+              className="flex items-center gap-2 px-4 py-2.5 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 font-bold rounded-xl transition-all border border-indigo-100 cursor-pointer"
             >
               <Library className="w-4 h-4" />
-              <span>Import from Library</span>
+              <span>Lấy từ kho từ</span>
             </button>
           </div>
         )}
@@ -1022,14 +1195,17 @@ export default function FlashcardEditor() {
           <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">
             Loại nội dung Flashcard
           </label>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
-              { id: "manual", label: "Thủ công", desc: "Tự nhập câu hỏi" },
-              { id: "ai_gen", label: "AI Generator", desc: "AI tạo nội dung" },
+              { id: "manual", label: "Bộ thẻ cố định", desc: "Tự nhập, tạo bằng AI hoặc lấy từ kho" },
               { id: "user_dynamic", label: "User Dynamic", desc: "Kho từ của bạn (SRS)" },
-              { id: "system_dynamic", label: "System Dynamic", desc: "Kho từ hệ thống" },
+              { id: "system_dynamic", label: "System Dynamic", desc: "Kho từ hệ thống tự động" },
             ].map((t) => {
-              const active = (setInfo.set_type || "manual") === t.id;
+              const currentType = setInfo.set_type || "manual";
+              const active =
+                t.id === "manual"
+                  ? currentType === "manual" || currentType === "ai_gen"
+                  : currentType === t.id;
               return (
                 <button
                   key={t.id}
@@ -1055,6 +1231,18 @@ export default function FlashcardEditor() {
             })}
           </div>
         </div>
+
+        {/* System Dynamic Info */}
+        {setInfo.set_type === "system_dynamic" && (
+          <div className="p-5 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-1.5">
+            <h4 className="text-xs font-black text-emerald-900 uppercase tracking-wider m-0">
+              Chế độ Kho từ Hệ thống (System Dynamic)
+            </h4>
+            <p className="text-[11px] text-emerald-700 font-semibold m-0">
+              Mỗi lượt học sẽ tự động lấy ngẫu nhiên {setInfo.settings?.total_cards || 20} từ vựng đã kiểm duyệt từ kho từ điển hệ thống (ưu tiên từ đã xác thực). Không cần thêm thẻ thủ công.
+            </p>
+          </div>
+        )}
 
         {/* Leitner SRS Settings */}
         {setInfo.set_type === "user_dynamic" && (
@@ -2157,38 +2345,28 @@ export default function FlashcardEditor() {
                 <div>
                   <h3 className="text-2xl font-black tracking-tight">
                     {importSource === "vocab"
-                      ? "Vocabulary Library"
-                      : "Dictionary Cache"}
+                      ? "Thư viện cá nhân"
+                      : "Kho từ vựng hệ thống"}
                   </h3>
                   <div className="flex items-center gap-2 mt-1">
                     <button
-                      onClick={() => setImportSource("vocab")}
-                      className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${importSource === "vocab" ? "bg-white text-indigo-600" : "bg-white/10 text-white hover:bg-white/20"}`}
-                    >
-                      Personal Library
-                    </button>
-                    <button
-                      onClick={() => setImportSource("dict")}
+                      onClick={() => {
+                        setSelectedVocabIds([]);
+                        setImportSource("dict");
+                      }}
                       className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${importSource === "dict" ? "bg-white text-indigo-600" : "bg-white/10 text-white hover:bg-white/20"}`}
                     >
-                      Global Cache
+                      Kho hệ thống
                     </button>
-                    {importSource === "dict" && (
-                      <div className="flex items-center gap-1 ml-4 border-l border-white/20 pl-4">
-                        <span className="text-[8px] font-black text-white/40 uppercase tracking-widest mr-2">
-                          Direction:
-                        </span>
-                        {["all", "en-vi", "vi-en"].map((l) => (
-                          <button
-                            key={l}
-                            onClick={() => setImportLang(l)}
-                            className={`px-2 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter transition-all ${importLang === l ? "bg-indigo-400 text-white" : "bg-white/5 text-white/60 hover:bg-white/10"}`}
-                          >
-                            {l === "all" ? "Both" : l}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <button
+                      onClick={() => {
+                        setSelectedVocabIds([]);
+                        setImportSource("vocab");
+                      }}
+                      className={`px-3 py-1 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${importSource === "vocab" ? "bg-white text-indigo-600" : "bg-white/10 text-white hover:bg-white/20"}`}
+                    >
+                      Thư viện cá nhân
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2205,9 +2383,16 @@ export default function FlashcardEditor() {
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Search your vocabulary..."
+                  placeholder={
+                    importSource === "dict"
+                      ? "Tìm kiếm từ vựng trong kho hệ thống..."
+                      : "Tìm kiếm trong thư viện cá nhân..."
+                  }
                   value={importSearch}
-                  onChange={(e) => setImportSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedVocabIds([]);
+                    setImportSearch(e.target.value);
+                  }}
                   className="w-full bg-white border border-slate-200 pl-11 pr-4 py-3 rounded-2xl outline-none focus:border-indigo-500/30 transition-all font-bold text-slate-700"
                 />
               </div>
@@ -2259,7 +2444,9 @@ export default function FlashcardEditor() {
                 <div className="col-span-full py-20 flex flex-col items-center justify-center gap-4">
                   <div className="w-10 h-10 border-4 border-indigo-100 border-t-indigo-600 rounded-full animate-spin" />
                   <p className="font-black text-slate-400 uppercase tracking-widest text-[10px]">
-                    Accessing your library...
+                    {importSource === "dict"
+                      ? "Đang tải từ vựng hệ thống..."
+                      : "Đang tải thư viện cá nhân..."}
                   </p>
                 </div>
               ) : vocabList.length === 0 ? (
@@ -2268,19 +2455,22 @@ export default function FlashcardEditor() {
                     <BookOpen className="w-8 h-8 text-slate-300" />
                   </div>
                   <p className="font-black text-slate-400">
-                    Your vocabulary library is empty.
+                    {importSource === "dict"
+                      ? "Không tìm thấy từ vựng phù hợp trong kho hệ thống."
+                      : "Thư viện cá nhân của bạn chưa có từ vựng nào."}
                   </p>
                 </div>
               ) : (
                 vocabList
                   .filter(
                     (v) =>
+                      !importSearch.trim() ||
                       v.word
                         .toLowerCase()
-                        .includes(importSearch.toLowerCase()) ||
+                        .includes(importSearch.trim().toLowerCase()) ||
                       v.meaning_vi
                         ?.toLowerCase()
-                        .includes(importSearch.toLowerCase()),
+                        .includes(importSearch.trim().toLowerCase()),
                   )
                   .map((vocab) => (
                     <div
@@ -2326,7 +2516,7 @@ export default function FlashcardEditor() {
                 <span className="text-indigo-600 font-black">
                   {selectedVocabIds.length}
                 </span>{" "}
-                words selected
+                từ đã chọn
               </p>
               <div className="flex gap-4">
                 <button
@@ -2485,7 +2675,7 @@ export default function FlashcardEditor() {
                 {aiLoading ? (
                   <>
                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>Đang tạo...</span>
+                    <span>Đang tạo {aiCount} thẻ...</span>
                   </>
                 ) : (
                   <>

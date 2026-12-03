@@ -934,49 +934,82 @@ class DynamicGenerator:
 
         if supabase_client:
             try:
-                fetch_limit = min(120, max(total_cards * 2, 40))
-                senses_res = await asyncio.to_thread(
-                    lambda: supabase_client.table("senses").select(
-                        "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text, is_validated, validation_status, has_meaning)"
-                    ).limit(fetch_limit).execute()
-                )
-                if senses_res and senses_res.data:
-                    for row in senses_res.data:
+                by_word: Dict[str, Dict[str, Any]] = {}
+                target_rows = max(total_cards * 2, 40)
+                page_size = min(1000, max(120, target_rows))
+                offset = 0
+
+                for _ in range(5):
+                    def _fetch_sys_senses(_off=offset, _sz=page_size):
+                        q = supabase_client.table("senses").select(
+                            "id, meaning_vi, ipa, definition_en, definition_vi, example_en, words(word_text, is_validated, validation_status, has_meaning)"
+                        )
+                        if hasattr(q, "not_"):
+                            q = q.not_.is_("meaning_vi", "null")
+                        if hasattr(q, "range"):
+                            return q.range(_off, _off + _sz - 1).execute()
+                        return q.limit(_sz).execute()
+
+                    senses_res = await asyncio.to_thread(_fetch_sys_senses)
+                    rows = (senses_res.data if senses_res else None) or []
+                    if not rows:
+                        break
+
+                    for row in rows:
                         w_obj = row.get("words") or {}
-                        w_text = w_obj.get("word_text")
+                        w_text = str(w_obj.get("word_text") or "").strip()
+                        meaning_vi = str(row.get("meaning_vi") or "").strip()
                         val_status = str(w_obj.get("validation_status") or "unverified").lower()
                         has_m = w_obj.get("has_meaning")
                         is_val = bool(w_obj.get("is_validated", False))
 
-                        # Bỏ qua từ không hợp lệ
+                        # Bỏ qua từ không hợp lệ hoặc thiếu nghĩa
                         if val_status in ("no_meaning", "invalid") or has_m is False:
                             continue
+                        if not w_text or not meaning_vi:
+                            continue
 
-                        if w_text and str(row.get("meaning_vi") or "").strip():
-                            items.append({
-                                "id": row.get("id"),
-                                "word": w_text,
-                                "meaning_vi": row.get("meaning_vi"),
-                                "ipa": row.get("ipa"),
-                                "definition_en": row.get("definition_en"),
-                                "definition_vi": row.get("definition_vi"),
-                                "example_en": row.get("example_en"),
-                                "is_validated": is_val,
-                                "validation_status": "verified" if is_val else val_status,
-                            })
+                        w_key = w_text.lower()
+                        score = (2 if is_val else 0) + (1 if str(row.get("example_en") or "").strip() else 0)
+                        cand = {
+                            "id": row.get("id"),
+                            "word": w_text,
+                            "meaning_vi": meaning_vi,
+                            "ipa": row.get("ipa"),
+                            "definition_en": row.get("definition_en"),
+                            "definition_vi": row.get("definition_vi"),
+                            "example_en": row.get("example_en"),
+                            "is_validated": is_val,
+                            "validation_status": "verified" if is_val else val_status,
+                            "_score": score,
+                        }
+                        prev = by_word.get(w_key)
+                        if not prev or cand["_score"] > prev["_score"]:
+                            by_word[w_key] = cand
+
+                    if len(by_word) >= total_cards or len(rows) < page_size:
+                        break
+                    offset += len(rows)
+
+                items = list(by_word.values())
             except Exception as e:
                 logger.warning(f"Error fetching system senses: {e}")
 
         if not items:
             return []
 
-        # Ưu tiên từ đã xác thực trước trong hệ thống
-        items.sort(
-            key=lambda x: (
-                1 if (x.get("is_validated") or str(x.get("validation_status", "")).lower() == "verified") else 0,
-            ),
-            reverse=True,
-        )
+        # Ưu tiên từ đã xác thực trước trong hệ thống, xáo trộn nhẹ trong cùng nhóm để mỗi lượt học đa dạng hơn
+        verified_items = [
+            it for it in items
+            if it.get("is_validated") or str(it.get("validation_status", "")).lower() == "verified"
+        ]
+        other_items = [
+            it for it in items
+            if not (it.get("is_validated") or str(it.get("validation_status", "")).lower() == "verified")
+        ]
+        random.shuffle(verified_items)
+        random.shuffle(other_items)
+        items = verified_items + other_items
         selected = items[:total_cards]
         all_meanings = list(dict.fromkeys(
             str(it.get("meaning_vi") or "").strip()
