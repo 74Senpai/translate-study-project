@@ -254,10 +254,11 @@ async def get_user_words(
     items = res.data or []
 
     # 2. Lấy thông tin bản dịch cá nhân từ user_sense_notes & senses
-    words_list = [item["word"] for item in items if item.get("word")]
-    notes_map = {}
-    senses_map = {}
-    words_info_map = {}
+    words_list = list(dict.fromkeys((item.get("word") or "").strip().lower() for item in items if item.get("word")))
+    notes_by_sense: Dict[Any, Dict[str, Any]] = {}
+    senses_by_word: Dict[str, List[Dict[str, Any]]] = {}
+    senses_map: Dict[str, Dict[str, Any]] = {}
+    words_info_map: Dict[str, Dict[str, Any]] = {}
 
     if words_list:
         try:
@@ -269,48 +270,78 @@ async def get_user_words(
                 for w in w_res.data:
                     words_info_map[w["word_text"].lower()] = w
 
-            # Lấy senses để có nghĩa tiếng Việt mặc định
+            # Lấy toàn bộ senses của các từ để ưu tiên sense đã có nghĩa tiếng Việt & IPA
             s_res = client.table("senses").select(
                 "id, meaning_vi, definition_en, ipa, words!inner(word_text)"
             ).in_("words.word_text", words_list).execute()
+            all_sense_ids: List[Any] = []
             if s_res and s_res.data:
                 for s in s_res.data:
                     w_obj = s.get("words") or {}
                     w_text = w_obj.get("word_text", "").lower()
-                    if w_text and w_text not in senses_map:
-                        senses_map[w_text] = s
+                    if not w_text:
+                        continue
+                    senses_by_word.setdefault(w_text, []).append(s)
+                    if s.get("id"):
+                        all_sense_ids.append(s["id"])
 
-            # Lấy user_sense_notes của user này
-            sense_ids = [s["id"] for s in senses_map.values() if s.get("id")]
-            if sense_ids:
+            for w_text, s_list in senses_by_word.items():
+                # Ưu tiên sense có meaning_vi, sau đó có ipa, sau đó có definition_en
+                senses_map[w_text] = max(
+                    s_list,
+                    key=lambda s: (
+                        1 if str(s.get("meaning_vi") or "").strip() else 0,
+                        1 if str(s.get("ipa") or "").strip() else 0,
+                        1 if str(s.get("definition_en") or "").strip() else 0,
+                    ),
+                )
+
+            # Lấy user_sense_notes của user trên tất cả sense_ids của từ
+            if all_sense_ids:
                 n_res = client.table("user_sense_notes").select(
                     "id, sense_id, meaning_note, context"
-                ).eq("user_id", user_id).in_("sense_id", sense_ids).execute()
+                ).eq("user_id", user_id).in_("sense_id", all_sense_ids).execute()
                 if n_res and n_res.data:
                     for n in n_res.data:
-                        notes_map[n["sense_id"]] = n
+                        notes_by_sense[n["sense_id"]] = n
         except Exception as e:
             logger.debug(f"Fetch notes notice: {e}")
 
     # Ghép dữ liệu trả về cho frontend
     enriched_items = []
     for item in items:
-        w_text = (item.get("word") or "").lower()
+        w_text = (item.get("word") or "").strip().lower()
         w_rec = words_info_map.get(w_text) or {}
         sense = senses_map.get(w_text, {})
         sense_id = sense.get("id")
-        note = notes_map.get(sense_id, {}) if sense_id else {}
+        note = notes_by_sense.get(sense_id, {}) if sense_id else {}
+        if not str(note.get("meaning_note") or "").strip():
+            for alt_s in senses_by_word.get(w_text, []):
+                alt_note = notes_by_sense.get(alt_s.get("id"))
+                if alt_note and str(alt_note.get("meaning_note") or "").strip():
+                    note = alt_note
+                    break
+
+        default_meaning = str(sense.get("meaning_vi") or "").strip()
+        personal_translation = str(note.get("meaning_note") or "").strip()
+        ipa_val = str(sense.get("ipa") or "").strip()
+        if not ipa_val:
+            for alt_s in senses_by_word.get(w_text, []):
+                if str(alt_s.get("ipa") or "").strip():
+                    ipa_val = str(alt_s.get("ipa")).strip()
+                    break
 
         # Xác định trạng thái xác thực
         val_status = w_rec.get("validation_status")
         is_validated = bool(w_rec.get("is_validated", False))
         has_meaning = w_rec.get("has_meaning")
+        has_any_meaning = bool(default_meaning or personal_translation)
 
-        if val_status == "no_meaning" or has_meaning is False:
+        if val_status == "invalid":
             computed_status = "no_meaning"
         elif is_validated and val_status == "verified":
             computed_status = "verified"
-        elif not sense.get("meaning_vi") and not note.get("meaning_note") and not is_validated:
+        elif not has_any_meaning and (val_status == "no_meaning" or has_meaning is False or not is_validated):
             computed_status = "no_meaning"
         else:
             computed_status = "unverified"
@@ -327,15 +358,15 @@ async def get_user_words(
             "total_count": item.get("total_count", 0),
             "last_seen": item.get("last_seen"),
             "created_at": item.get("created_at"),
-            "default_meaning": sense.get("meaning_vi") or "",
-            "ipa": sense.get("ipa") or "",
-            "personal_translation": note.get("meaning_note") or "",
+            "default_meaning": default_meaning,
+            "ipa": ipa_val,
+            "personal_translation": personal_translation,
             "personal_context": note.get("context") or "",
             "sense_id": sense_id,
             "note_id": note.get("id"),
             "is_validated": is_validated,
             "validation_status": computed_status,
-            "has_meaning": has_meaning if has_meaning is not None else (computed_status != "no_meaning")
+            "has_meaning": has_any_meaning if has_any_meaning else (has_meaning if has_meaning is not None else (computed_status != "no_meaning"))
         })
 
     return {

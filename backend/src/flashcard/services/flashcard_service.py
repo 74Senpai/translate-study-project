@@ -453,7 +453,7 @@ class FlashcardService:
         # 3. Đồng bộ điểm thông thạo & ghi nhận từ tiếng Anh theo Spec Mục 4
         if user_id:
             target_words = [c.word for c in cards if c.word]
-            asyncio.create_task(self._record_words_background(user_id, target_words))
+            asyncio.create_task(self._record_words_background(user_id, target_words, cards=cards))
 
             if prof_map is None:
                 if hasattr(self.repo, "get_batch_user_word_proficiency"):
@@ -596,7 +596,7 @@ class FlashcardService:
 
         # 3. Ghi nhận từ vựng background
         target_words = [c.word for c in cards if c.word]
-        asyncio.create_task(self._record_words_background(user_id, target_words))
+        asyncio.create_task(self._record_words_background(user_id, target_words, cards=cards))
 
         # 4. Dịch định nghĩa và tạo session song song
         session_id = f"sess_{uuid.uuid4().hex}"
@@ -632,11 +632,33 @@ class FlashcardService:
         """Thống kê số lượng từ trong mỗi Leitner Box của user."""
         return await self.repo.get_user_leitner_box_stats(user_id=user_id)
 
-    async def _record_words_background(self, user_id: Optional[str], words: List[str]):
-        """Ghi nhận từ vựng tiếng Anh trong background."""
+    async def _record_words_background(
+        self,
+        user_id: Optional[str],
+        words: List[str],
+        cards: Optional[List[FlashcardCard]] = None,
+    ):
+        """Ghi nhận từ vựng tiếng Anh kèm nghĩa trong background."""
         if not user_id or not words:
             return
         try:
+            if cards and hasattr(self.repo, "save_word_meanings_from_flashcard"):
+                card_items = [
+                    {
+                        "word": c.word,
+                        "meaning": c.meaning,
+                        "ipa": c.ipa,
+                        "definition_en": c.definition_en,
+                        "definition_vi": c.definition_vi,
+                        "example_en": c.context,
+                        "sense_id": c.sense_id,
+                    }
+                    for c in cards
+                    if c.word and (c.meaning or c.definition_vi)
+                ]
+                if card_items:
+                    await self.repo.save_word_meanings_from_flashcard(card_items, user_id=user_id)
+
             for w in words[:20]:
                 await self.repo.record_english_words_exposure(user_id=user_id, text=w)
         except Exception as e:
@@ -746,13 +768,108 @@ class FlashcardService:
 
     # ── SUBMIT ANSWER & SRS UPDATE ───────────────────────────────────────────
 
-    async def _record_exposure_background(self, user_id: Optional[str], text: str, is_answer: bool = True):
+    async def _record_exposure_background(
+        self,
+        user_id: Optional[str],
+        req: SubmitAnswerRequest,
+        is_answer: bool = True,
+    ):
         try:
-            await self.repo.record_english_words_exposure(
-                user_id=user_id,
-                text=text,
-                is_answer=is_answer,
-            )
+            clean_word = (req.word or "").strip()
+            if not clean_word:
+                return
+
+            card_meta: Dict[str, Any] = {
+                "word": clean_word,
+                "meaning": req.meaning,
+                "ipa": req.ipa,
+                "definition_en": req.definition_en,
+                "definition_vi": req.definition_vi,
+                "example_en": req.example_en,
+                "sense_id": req.sense_id,
+            }
+
+            # Fallback 1: recover meaning/context from the flashcard set if omitted by client
+            if not (card_meta.get("meaning") or "").strip() and req.set_id and hasattr(self.repo, "get_set_by_id"):
+                try:
+                    c_set = await self.repo.get_set_by_id(req.set_id)
+                    if c_set and isinstance(c_set.get("cards"), list):
+                        w_low = clean_word.lower()
+                        matched = next(
+                            (
+                                c for c in c_set["cards"]
+                                if (req.card_id and str(c.get("id")) == str(req.card_id))
+                                or str(c.get("word") or "").strip().lower() == w_low
+                            ),
+                            None,
+                        )
+                        if matched:
+                            card_meta["meaning"] = matched.get("meaning") or card_meta["meaning"]
+                            card_meta["ipa"] = card_meta["ipa"] or matched.get("ipa")
+                            card_meta["definition_en"] = card_meta["definition_en"] or matched.get("definition_en")
+                            card_meta["definition_vi"] = card_meta["definition_vi"] or matched.get("definition_vi")
+                            card_meta["example_en"] = card_meta["example_en"] or matched.get("context") or matched.get("example_en")
+                            card_meta["sense_id"] = card_meta["sense_id"] or matched.get("sense_id")
+                except Exception:
+                    pass
+
+            # Fallback 2: if still missing meaning and not already in senses, auto-translate word
+            if (
+                not (card_meta.get("meaning") or card_meta.get("definition_vi") or "").strip()
+                and getattr(self.repo, "supabase", None) is not None
+            ):
+                has_existing_sense_meaning = False
+                try:
+                    w_res = await self.repo._run(
+                        lambda: self.repo.supabase.table("words")
+                        .select("id")
+                        .eq("word_text", clean_word.lower())
+                        .maybe_single()
+                        .execute()
+                    )
+                    if w_res and w_res.data and w_res.data.get("id"):
+                        s_res = await self.repo._run(
+                            lambda _wid=w_res.data["id"]: self.repo.supabase.table("senses")
+                            .select("meaning_vi")
+                            .eq("word_id", _wid)
+                            .execute()
+                        )
+                        if s_res and s_res.data:
+                            has_existing_sense_meaning = any(
+                                bool(str(s.get("meaning_vi") or "").strip())
+                                for s in s_res.data
+                            )
+                except Exception:
+                    pass
+
+                if not has_existing_sense_meaning:
+                    try:
+                        trans_map = await asyncio.wait_for(
+                            translate_definitions_batch([clean_word]),
+                            timeout=3.5,
+                        )
+                        translated = (trans_map or {}).get(clean_word) or (trans_map or {}).get(clean_word.lower())
+                        if translated and str(translated).strip() and str(translated).strip().lower() != clean_word.lower():
+                            card_meta["meaning"] = str(translated).strip()
+                    except Exception:
+                        pass
+
+            is_phrase = (" " in clean_word or "-" in clean_word)
+            has_meaning = bool((card_meta.get("meaning") or card_meta.get("definition_vi") or "").strip())
+
+            if has_meaning and hasattr(self.repo, "save_word_meanings_from_flashcard"):
+                await self.repo.save_word_meanings_from_flashcard(
+                    [card_meta],
+                    user_id=user_id,
+                    ensure_user_exposure=is_phrase,
+                )
+
+            if not is_phrase or not has_meaning:
+                await self.repo.record_english_words_exposure(
+                    user_id=user_id,
+                    text=clean_word,
+                    is_answer=is_answer,
+                )
         except Exception as e:
             logger.debug(f"_record_exposure_background notice: {e}")
 
@@ -767,12 +884,11 @@ class FlashcardService:
         if not req.word or not req.word.strip():
             raise HTTPException(status_code=400, detail="Thiếu từ vựng cần chấm điểm.")
 
-        # 1. Ghi nhận từ tiếng Anh xuất hiện ở background để không chặn phản hồi
-        user_answer_str = str(req.user_answer) if req.user_answer is not None else ""
+        # 1. Ghi nhận từ tiếng Anh xuất hiện kèm nghĩa ở background để không chặn phản hồi
         asyncio.create_task(
             self._record_exposure_background(
                 user_id=user_id,
-                text=f"{req.word} {user_answer_str}",
+                req=req,
                 is_answer=True,
             )
         )
@@ -952,8 +1068,14 @@ class FlashcardService:
             try:
                 req = SubmitAnswerRequest(
                     card_id=item.get("card_id", ""),
+                    set_id=item.get("set_id"),
                     word=item.get("word", ""),
                     sense_id=item.get("sense_id"),
+                    meaning=item.get("meaning"),
+                    ipa=item.get("ipa"),
+                    definition_en=item.get("definition_en"),
+                    definition_vi=item.get("definition_vi"),
+                    example_en=item.get("example_en") or item.get("context"),
                     user_answer=item.get("user_answer", ""),
                     is_correct=item.get("is_correct", False),
                     task_type=item.get("task_type", "choice"),

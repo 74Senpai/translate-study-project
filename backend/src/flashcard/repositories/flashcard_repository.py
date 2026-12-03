@@ -1297,6 +1297,438 @@ class FlashcardRepository:
 
     # ── ENGLISH WORDS REGISTRATION & MATCH COUNT (MỤC 4 SPECIFICATION) ─────────
 
+    async def save_word_meanings_from_flashcard(
+        self,
+        items: List[Dict[str, Any]],
+        user_id: Optional[str] = None,
+        ensure_user_exposure: bool = False,
+    ) -> None:
+        """
+        Đảm bảo các từ thu thập được khi học/làm flashcard đều được lưu kèm nghĩa tiếng Việt,
+        IPA, định nghĩa và ví dụ vào `words`, `senses` và `user_sense_notes` (nếu user chưa có ghi chú).
+        """
+        if not items or self.supabase is None:
+            return
+
+        deduped: Dict[str, Dict[str, Any]] = {}
+        for raw in items:
+            clean_w = str(raw.get("word") or "").strip().lower()
+            meaning_vi = str(raw.get("meaning") or raw.get("definition_vi") or "").strip()
+            if not clean_w or not meaning_vi or clean_w.isnumeric():
+                continue
+
+            entry = {
+                "word": clean_w,
+                "meaning_vi": meaning_vi[:255],
+                "ipa": str(raw.get("ipa") or "").strip() or None,
+                "definition_en": str(raw.get("definition_en") or "").strip() or None,
+                "definition_vi": str(raw.get("definition_vi") or "").strip() or None,
+                "example_en": str(raw.get("example_en") or raw.get("context") or "").strip() or None,
+                "sense_id": str(raw.get("sense_id") or "").strip() or None,
+            }
+            existing = deduped.get(clean_w)
+            if not existing or (entry["ipa"] and not existing.get("ipa")) or (
+                entry["definition_en"] and not existing.get("definition_en")
+            ):
+                deduped[clean_w] = entry
+
+        if not deduped:
+            return
+
+        clean_words = list(deduped.keys())
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        try:
+            # 1. Batch lookup words & insert/update has_meaning
+            word_map: Dict[str, Dict[str, Any]] = {}
+            for i in range(0, len(clean_words), 150):
+                chunk = clean_words[i:i + 150]
+                w_res = await self._run(
+                    lambda ch=chunk: self.supabase.table("words")
+                    .select("id, word_text, has_meaning, validation_status, is_validated")
+                    .in_("word_text", ch)
+                    .execute()
+                )
+                if w_res and w_res.data:
+                    for row in w_res.data:
+                        wt = str(row.get("word_text") or "").strip().lower()
+                        if wt:
+                            word_map[wt] = row
+
+            missing_words = [w for w in clean_words if w not in word_map]
+            if missing_words:
+                for i in range(0, len(missing_words), 150):
+                    chunk = missing_words[i:i + 150]
+                    new_rows = [
+                        {
+                            "word_text": w,
+                            "has_meaning": True,
+                            "is_validated": False,
+                            "validation_status": "unverified",
+                            "created_at": now_iso,
+                            "updated_at": now_iso,
+                        }
+                        for w in chunk
+                    ]
+                    try:
+                        ins_res = await self._run(
+                            lambda rows=new_rows: self.supabase.table("words")
+                            .upsert(rows, on_conflict="word_text")
+                            .execute()
+                        )
+                        if ins_res and ins_res.data:
+                            for row in ins_res.data:
+                                wt = str(row.get("word_text") or "").strip().lower()
+                                if wt:
+                                    word_map[wt] = row
+                    except Exception as e:
+                        logger.debug(f"save_word_meanings upsert words notice: {e}")
+
+                # Fallback query in case upsert didn't return all inserted rows
+                unresolved = [w for w in missing_words if w not in word_map]
+                if unresolved:
+                    for i in range(0, len(unresolved), 150):
+                        chunk = unresolved[i:i + 150]
+                        w_res2 = await self._run(
+                            lambda ch=chunk: self.supabase.table("words")
+                            .select("id, word_text, has_meaning, validation_status, is_validated")
+                            .in_("word_text", ch)
+                            .execute()
+                        )
+                        if w_res2 and w_res2.data:
+                            for row in w_res2.data:
+                                wt = str(row.get("word_text") or "").strip().lower()
+                                if wt:
+                                    word_map[wt] = row
+
+            # Ensure existing non-invalid words with meaning are marked has_meaning=True
+            words_to_mark_meaning: List[Any] = []
+            words_to_clear_no_meaning: List[Any] = []
+            for wt, row in word_map.items():
+                wid = row.get("id")
+                val_status = row.get("validation_status")
+                if not wid or val_status == "invalid":
+                    continue
+                if val_status == "no_meaning":
+                    words_to_clear_no_meaning.append(wid)
+                elif row.get("has_meaning") is not True:
+                    words_to_mark_meaning.append(wid)
+
+            update_word_tasks = []
+            if words_to_clear_no_meaning:
+                update_word_tasks.append(
+                    self._run(
+                        lambda ids=words_to_clear_no_meaning: self.supabase.table("words")
+                        .update({
+                            "has_meaning": True,
+                            "validation_status": "unverified",
+                            "updated_at": now_iso,
+                        })
+                        .in_("id", ids)
+                        .execute()
+                    )
+                )
+            if words_to_mark_meaning:
+                update_word_tasks.append(
+                    self._run(
+                        lambda ids=words_to_mark_meaning: self.supabase.table("words")
+                        .update({"has_meaning": True, "updated_at": now_iso})
+                        .in_("id", ids)
+                        .execute()
+                    )
+                )
+            if update_word_tasks:
+                await asyncio.gather(*update_word_tasks, return_exceptions=True)
+
+            # 2. Batch lookup senses for all word_ids
+            word_ids = [row["id"] for row in word_map.values() if row.get("id")]
+            if not word_ids:
+                return
+
+            senses_by_wid: Dict[Any, List[Dict[str, Any]]] = {}
+            for i in range(0, len(word_ids), 150):
+                chunk = word_ids[i:i + 150]
+                s_res = await self._run(
+                    lambda ch=chunk: self.supabase.table("senses")
+                    .select("id, word_id, meaning_vi, ipa, definition_en, definition_vi, example_en")
+                    .in_("word_id", ch)
+                    .execute()
+                )
+                if s_res and s_res.data:
+                    for s in s_res.data:
+                        senses_by_wid.setdefault(s.get("word_id"), []).append(s)
+
+            sense_writes = []
+            new_sense_rows: List[Dict[str, Any]] = []
+            target_sense_by_word: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+
+            for clean_w, entry in deduped.items():
+                w_row = word_map.get(clean_w)
+                if not w_row or not w_row.get("id"):
+                    continue
+                wid = w_row["id"]
+                existing_senses = senses_by_wid.get(wid, [])
+
+                matched_sense = None
+                if entry["sense_id"]:
+                    matched_sense = next(
+                        (s for s in existing_senses if str(s.get("id")) == entry["sense_id"]),
+                        None,
+                    )
+                if not matched_sense:
+                    m_low = entry["meaning_vi"].lower()
+                    matched_sense = next(
+                        (s for s in existing_senses if str(s.get("meaning_vi") or "").strip().lower() == m_low),
+                        None,
+                    )
+                if not matched_sense:
+                    # Prefer filling an existing empty-meaning sense before creating a new one
+                    matched_sense = next(
+                        (s for s in existing_senses if not str(s.get("meaning_vi") or "").strip()),
+                        None,
+                    )
+
+                if matched_sense:
+                    sid = matched_sense["id"]
+                    updates: Dict[str, Any] = {}
+                    if not str(matched_sense.get("meaning_vi") or "").strip():
+                        updates["meaning_vi"] = entry["meaning_vi"]
+                    if entry["ipa"] and not str(matched_sense.get("ipa") or "").strip():
+                        updates["ipa"] = entry["ipa"]
+                    if entry["definition_en"] and not str(matched_sense.get("definition_en") or "").strip():
+                        updates["definition_en"] = entry["definition_en"]
+                    if entry["definition_vi"] and not str(matched_sense.get("definition_vi") or "").strip():
+                        updates["definition_vi"] = entry["definition_vi"]
+                    if entry["example_en"] and not str(matched_sense.get("example_en") or "").strip():
+                        updates["example_en"] = entry["example_en"]
+
+                    if updates:
+                        updates["updated_at"] = now_iso
+                        sense_writes.append(
+                            self._run(
+                                lambda _sid=sid, _upd=updates: self.supabase.table("senses")
+                                .update(_upd)
+                                .eq("id", _sid)
+                                .execute()
+                            )
+                        )
+                    target_sense_by_word[clean_w] = (sid, entry)
+                else:
+                    # Check if word already has at least one sense with non-empty meaning_vi
+                    valid_sense = next(
+                        (s for s in existing_senses if str(s.get("meaning_vi") or "").strip()),
+                        None,
+                    )
+                    if valid_sense:
+                        sid = valid_sense["id"]
+                        updates = {}
+                        if entry["ipa"] and not str(valid_sense.get("ipa") or "").strip():
+                            updates["ipa"] = entry["ipa"]
+                        if entry["definition_en"] and not str(valid_sense.get("definition_en") or "").strip():
+                            updates["definition_en"] = entry["definition_en"]
+                        if entry["definition_vi"] and not str(valid_sense.get("definition_vi") or "").strip():
+                            updates["definition_vi"] = entry["definition_vi"]
+                        if entry["example_en"] and not str(valid_sense.get("example_en") or "").strip():
+                            updates["example_en"] = entry["example_en"]
+                        if updates:
+                            updates["updated_at"] = now_iso
+                            sense_writes.append(
+                                self._run(
+                                    lambda _sid=sid, _upd=updates: self.supabase.table("senses")
+                                    .update(_upd)
+                                    .eq("id", _sid)
+                                    .execute()
+                                )
+                            )
+                        target_sense_by_word[clean_w] = (sid, entry)
+                    else:
+                        new_sid = entry["sense_id"] or f"fc_{str(wid)[:8]}_{uuid.uuid4().hex[:6]}"
+                        new_sense_rows.append(
+                            {
+                                "id": new_sid,
+                                "word_id": wid,
+                                "meaning_vi": entry["meaning_vi"],
+                                "definition_en": entry["definition_en"],
+                                "definition_vi": entry["definition_vi"],
+                                "example_en": entry["example_en"],
+                                "ipa": entry["ipa"],
+                                "match_count": 1,
+                                "is_trusted": False,
+                                "created_at": now_iso,
+                                "updated_at": now_iso,
+                            }
+                        )
+                        target_sense_by_word[clean_w] = (new_sid, entry)
+
+            if new_sense_rows:
+                for i in range(0, len(new_sense_rows), 100):
+                    chunk = new_sense_rows[i:i + 100]
+                    sense_writes.append(
+                        self._run(
+                            lambda rows=chunk: self.supabase.table("senses")
+                            .upsert(rows, on_conflict="id")
+                            .execute()
+                        )
+                    )
+
+            if sense_writes:
+                await asyncio.gather(*sense_writes, return_exceptions=True)
+
+            # 3. For authenticated users, ensure user_sense_notes has meaning_note when missing
+            if user_id and target_sense_by_word:
+                try:
+                    all_sids = list({sid for sid, _ in target_sense_by_word.values() if sid})
+                    existing_notes: Dict[Any, Dict[str, Any]] = {}
+                    for i in range(0, len(all_sids), 150):
+                        chunk = all_sids[i:i + 150]
+                        n_res = await self._run(
+                            lambda ch=chunk: self.supabase.table("user_sense_notes")
+                            .select("id, sense_id, meaning_note, context")
+                            .eq("user_id", user_id)
+                            .in_("sense_id", ch)
+                            .execute()
+                        )
+                        if n_res and n_res.data:
+                            for n in n_res.data:
+                                existing_notes[n.get("sense_id")] = n
+
+                    note_writes = []
+                    new_notes: List[Dict[str, Any]] = []
+                    seen_note_sids = set()
+                    for sid, entry in target_sense_by_word.values():
+                        if not sid or sid in seen_note_sids:
+                            continue
+                        seen_note_sids.add(sid)
+                        ex_note = existing_notes.get(sid)
+                        if ex_note:
+                            upd_note: Dict[str, Any] = {}
+                            if not str(ex_note.get("meaning_note") or "").strip():
+                                upd_note["meaning_note"] = entry["meaning_vi"]
+                            if entry["example_en"] and not str(ex_note.get("context") or "").strip():
+                                upd_note["context"] = entry["example_en"]
+                            if upd_note and ex_note.get("id"):
+                                upd_note["updated_at"] = now_iso
+                                note_writes.append(
+                                    self._run(
+                                        lambda _nid=ex_note["id"], _upd=upd_note: self.supabase.table("user_sense_notes")
+                                        .update(_upd)
+                                        .eq("id", _nid)
+                                        .execute()
+                                    )
+                                )
+                        else:
+                            new_notes.append(
+                                {
+                                    "user_id": user_id,
+                                    "sense_id": sid,
+                                    "meaning_note": entry["meaning_vi"],
+                                    "context": entry["example_en"] or "",
+                                    "created_at": now_iso,
+                                    "updated_at": now_iso,
+                                }
+                            )
+
+                    if new_notes:
+                        for i in range(0, len(new_notes), 100):
+                            chunk = new_notes[i:i + 100]
+                            note_writes.append(
+                                self._run(
+                                    lambda rows=chunk: self.supabase.table("user_sense_notes")
+                                    .insert(rows)
+                                    .execute()
+                                )
+                            )
+                    if note_writes:
+                        await asyncio.gather(*note_writes, return_exceptions=True)
+                except Exception as e:
+                    logger.debug(f"save_word_meanings user_sense_notes notice: {e}")
+
+            # 4. If ensure_user_exposure=True (e.g., multi-word phrases), record in user_words & user_word_statistics
+            if user_id and ensure_user_exposure:
+                try:
+                    uw_res = await self._run(
+                        lambda: self.supabase.table("user_words")
+                        .select("id, word_id")
+                        .eq("user_id", user_id)
+                        .in_("word_id", word_ids)
+                        .execute()
+                    )
+                    existing_wids = {r.get("word_id") for r in (uw_res.data or [])} if uw_res and uw_res.data else set()
+                    missing_uw = [
+                        {
+                            "user_id": user_id,
+                            "word_id": wid,
+                            "translated_count": 1,
+                            "created_at": now_iso,
+                            "updated_at": now_iso,
+                        }
+                        for wid in word_ids
+                        if wid not in existing_wids
+                    ]
+                    if missing_uw:
+                        await self._run(
+                            lambda rows=missing_uw: self.supabase.table("user_words").insert(rows).execute()
+                        )
+
+                    stat_res = await self._run(
+                        lambda: self.supabase.table("user_word_statistics")
+                        .select("id, word, encountered_count, translated_count")
+                        .eq("user_id", user_id)
+                        .in_("word", clean_words)
+                        .execute()
+                    )
+                    ex_stats = {
+                        str(r.get("word") or "").strip().lower(): r
+                        for r in (stat_res.data or [])
+                    } if stat_res and stat_res.data else {}
+                    new_stat_rows = []
+                    stat_updates = []
+                    for cw in clean_words:
+                        st = ex_stats.get(cw)
+                        if st and st.get("id"):
+                            enc = int(st.get("encountered_count", 0) or 0) + 1
+                            trans = int(st.get("translated_count", 0) or 0) + 1
+                            stat_updates.append(
+                                self._run(
+                                    lambda _sid=st["id"], _e=enc, _t=trans: self.supabase.table("user_word_statistics")
+                                    .update({
+                                        "encountered_count": _e,
+                                        "translated_count": _t,
+                                        "total_count": _e + _t,
+                                        "last_seen": now_iso,
+                                        "updated_at": now_iso,
+                                    })
+                                    .eq("id", _sid)
+                                    .execute()
+                                )
+                            )
+                        else:
+                            new_stat_rows.append(
+                                {
+                                    "user_id": user_id,
+                                    "word": cw,
+                                    "encountered_count": 1,
+                                    "translated_count": 1,
+                                    "total_count": 2,
+                                    "last_seen": now_iso,
+                                    "created_at": now_iso,
+                                    "updated_at": now_iso,
+                                }
+                            )
+                    if new_stat_rows:
+                        stat_updates.append(
+                            self._run(
+                                lambda rows=new_stat_rows: self.supabase.table("user_word_statistics").insert(rows).execute()
+                            )
+                        )
+                    if stat_updates:
+                        await asyncio.gather(*stat_updates, return_exceptions=True)
+                except Exception as e:
+                    logger.debug(f"save_word_meanings ensure_user_exposure notice: {e}")
+
+        except Exception as e:
+            logger.debug(f"save_word_meanings_from_flashcard notice: {e}")
+
     async def record_english_words_exposure(
         self,
         user_id: Optional[str],

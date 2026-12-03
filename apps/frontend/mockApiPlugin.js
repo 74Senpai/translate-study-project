@@ -727,6 +727,73 @@ function makeRichCardFromTuple([word, meaning, ipa, defEn, example], index, opts
   };
 }
 
+const USER_WORDS_STORE = DICTIONARY_POOL.slice(0, 30).map(
+  ([word, meaning_vi, ipa, definition_en, example_en], idx) => ({
+    id: `uw_${idx + 1}`,
+    word,
+    default_meaning: meaning_vi,
+    personal_translation: meaning_vi,
+    personal_context: example_en || "",
+    ipa,
+    definition_en,
+    example_en,
+    encountered_count: 1,
+    translated_count: 1,
+    total_count: 2,
+    validation_status: "verified",
+    is_validated: true,
+    has_meaning: true,
+    last_seen: new Date().toISOString(),
+  }),
+);
+
+function upsertMockUserWord(item = {}) {
+  const cleanWord = String(item.word || "").trim().toLowerCase();
+  if (!cleanWord) return;
+  const meaning = String(item.meaning || item.default_meaning || item.definition_vi || "").trim();
+  const existing = USER_WORDS_STORE.find((w) => w.word.toLowerCase() === cleanWord);
+  const nowIso = new Date().toISOString();
+  if (existing) {
+    existing.encountered_count = (existing.encountered_count || 0) + 1;
+    if (item.is_correct) {
+      existing.translated_count = (existing.translated_count || 0) + 1;
+    }
+    existing.total_count = existing.encountered_count + (existing.translated_count || 0);
+    existing.last_seen = nowIso;
+    if (meaning && !existing.default_meaning) {
+      existing.default_meaning = meaning;
+      existing.has_meaning = true;
+      existing.validation_status = "unverified";
+    }
+    if (meaning && !existing.personal_translation) {
+      existing.personal_translation = meaning;
+    }
+    if (item.ipa && !existing.ipa) existing.ipa = item.ipa;
+    if (item.definition_en && !existing.definition_en) existing.definition_en = item.definition_en;
+    if ((item.example_en || item.context) && !existing.personal_context) {
+      existing.personal_context = item.example_en || item.context;
+    }
+  } else {
+    USER_WORDS_STORE.unshift({
+      id: `uw_fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      word: cleanWord,
+      default_meaning: meaning,
+      personal_translation: meaning,
+      personal_context: item.example_en || item.context || "",
+      ipa: item.ipa || "",
+      definition_en: item.definition_en || "",
+      example_en: item.example_en || item.context || "",
+      encountered_count: 1,
+      translated_count: item.is_correct ? 1 : 0,
+      total_count: item.is_correct ? 2 : 1,
+      validation_status: meaning ? "unverified" : "no_meaning",
+      is_validated: false,
+      has_meaning: Boolean(meaning),
+      last_seen: nowIso,
+    });
+  }
+}
+
 function attachMockRoutes(middlewares) {
   middlewares.use(async (req, res, next) => {
     const rawUrl = req.url || "/";
@@ -999,11 +1066,27 @@ function attachMockRoutes(middlewares) {
         pathname === "/api/v1/flashcards/submit-answer")
     ) {
       const body = await readJsonBody(req);
+      upsertMockUserWord(body);
       return sendJson(res, 200, {
         is_correct: Boolean(body.is_correct),
+        points_earned: body.is_correct ? 10 : -2,
         score_delta: body.is_correct ? 10 : 0,
+        new_proficiency: body.is_correct ? 25 : 0,
         proficiency: body.is_correct ? 25 : 0,
+        leitner_box: body.is_correct ? 2 : 1,
       });
+    }
+
+    // Flashcard sync offline progress
+    if (
+      req.method === "POST" &&
+      (pathname === "/api/admin/flashcards/sync-progress" ||
+        pathname === "/api/v1/flashcards/sync-progress")
+    ) {
+      const body = await readJsonBody(req);
+      const items = Array.isArray(body.items) ? body.items : [];
+      items.forEach((it) => upsertMockUserWord(it));
+      return sendJson(res, 200, { status: "success", synced_count: items.length });
     }
 
     // Flashcard session completed
@@ -1039,23 +1122,13 @@ function attachMockRoutes(middlewares) {
       const offset = Math.max(0, parseInt(searchParams.get("offset") || "0", 10) || 0);
       const search = (searchParams.get("search") || "").trim().toLowerCase();
 
-      let items = DICTIONARY_POOL.slice(0, 30).map(([word, meaning_vi, ipa, definition_en, example_en], idx) => ({
-        id: `uw_${idx + 1}`,
-        word,
-        default_meaning: meaning_vi,
-        personal_translation: meaning_vi,
-        ipa,
-        definition_en,
-        example_en,
-        validation_status: "verified",
-        is_validated: true,
-        has_meaning: true,
-      }));
+      let items = [...USER_WORDS_STORE];
       if (search) {
         items = items.filter(
           (it) =>
             it.word.toLowerCase().includes(search) ||
-            it.default_meaning.toLowerCase().includes(search),
+            (it.default_meaning || "").toLowerCase().includes(search) ||
+            (it.personal_translation || "").toLowerCase().includes(search),
         );
       }
       return sendJson(res, 200, {

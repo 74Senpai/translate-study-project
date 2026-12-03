@@ -69,6 +69,7 @@ export const SettingsProvider = ({ children }) => {
 
       const updated = {
         ...current,
+        meaning: current.meaning || meaning || "",
         attempts: current.attempts + 1,
         last_attempt_at: new Date().toISOString(),
       };

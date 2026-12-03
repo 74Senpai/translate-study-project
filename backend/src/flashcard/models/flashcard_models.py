@@ -259,6 +259,11 @@ class SubmitAnswerRequest(BaseModel):
     card_id: Optional[str] = ""
     word: str = ""
     sense_id: Optional[str] = None
+    meaning: Optional[str] = None
+    ipa: Optional[str] = None
+    definition_en: Optional[str] = None
+    definition_vi: Optional[str] = None
+    example_en: Optional[str] = None
     user_answer: Any = None
     is_correct: bool = False
     task_type: str = "choice"
@@ -323,7 +328,16 @@ class SubmitAnswerRequest(BaseModel):
             return None
         return str(v).strip()
 
-    @field_validator("session_id", "set_id", mode="before")
+    @field_validator(
+        "session_id",
+        "set_id",
+        "meaning",
+        "ipa",
+        "definition_en",
+        "definition_vi",
+        "example_en",
+        mode="before",
+    )
     @classmethod
     def parse_optional_str(cls, v):
         if not v or str(v).strip() == "":

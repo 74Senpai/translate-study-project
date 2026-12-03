@@ -1225,9 +1225,15 @@ export default function FlashcardPlayerPage() {
     };
     setUserResults((prev) => [...prev, resultObj]);
 
+    const resolvedMeaning =
+      (card.meaning || "").trim() ||
+      card.tasks?.choice?.options?.find((o) => o.is_correct)?.text?.trim() ||
+      (card.definition_vi || "").trim() ||
+      "";
+
     if (!isAuthenticated) {
       setTimeout(() => {
-        addLocalResult(card.word, card.meaning || "", activeTaskType, correct);
+        addLocalResult(card.word, resolvedMeaning, activeTaskType, correct);
       }, 0);
     }
 
@@ -1236,6 +1242,11 @@ export default function FlashcardPlayerPage() {
       set_id: set?.id || id,
       word: card.word,
       sense_id: card.sense_id || null,
+      meaning: resolvedMeaning || null,
+      ipa: card.ipa || null,
+      definition_en: card.definition_en || null,
+      definition_vi: card.definition_vi || null,
+      example_en: card.context || card.example_en || null,
       user_answer: resultObj.userAnswer,
       task_type: activeTaskType,
       is_correct: correct,
