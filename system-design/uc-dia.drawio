@@ -3603,7 +3603,12 @@
         </UserObject>
         <UserObject label="Trả lời đúng (N &gt; 2, lên Box 2)" mermaidId="e:B1_Due-&gt;BoxK#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=classic;endSize=5;fillColor=none;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.5;exitY=0.99;entryX=0.79;entryY=0;strokeWidth=2;targetPerimeterSpacing=3.5;" mermaidBaseValue="Trả lời đúng (N &gt; 2, lên Box 2)" id="-dPQdzScPnxYS_bXYzcj-90">
           <mxCell edge="1" parent="-dPQdzScPnxYS_bXYzcj-67" source="-dPQdzScPnxYS_bXYzcj-72" style="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=classic;endSize=5;fillColor=none;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=14;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.5;exitY=0.99;entryX=0.79;entryY=0;strokeWidth=2;targetPerimeterSpacing=3.5;fontSource=https%3A%2F%2Ffonts.googleapis.com%2Fcss%3Ffamily%3DRecursive;curveGeometry=1;" target="-dPQdzScPnxYS_bXYzcj-75">
-            <mxGeometry relative="1" as="geometry" />
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="526" y="640" />
+                <mxPoint x="304.7" y="640" />
+              </Array>
+            </mxGeometry>
           </mxCell>
         </UserObject>
         <UserObject label="Trả lời đúng (nếu N = 2)" mermaidId="e:B1_Due-&gt;BoxN#0" mermaidBaseStyle="edgeStyle=orthogonalEdgeStyle;rounded=1;curved=1;startArrow=none;endArrow=classic;endSize=5;fillColor=none;jumpStyle=arc;jumpSize=12;strokeColor=#000000;html=1;fontSize=16;labelBackgroundColor=#cccccc;fontFamily=Recursive;fontColor=#28253D;exitX=0.71;exitY=0.99;entryX=0.63;entryY=0;strokeWidth=2;targetPerimeterSpacing=3.5;" mermaidBaseValue="Trả lời đúng (nếu N = 2)" id="-dPQdzScPnxYS_bXYzcj-91">
