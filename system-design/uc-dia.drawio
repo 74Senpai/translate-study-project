@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" pages="23">
+<mxfile host="app.diagrams.net" pages="24">
   <diagram name="uc-tong-quat" id="EezT0VMzchorUU5BGZjp">
     <mxGraphModel dx="1414" dy="727" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
@@ -7440,7 +7440,7 @@
     </mxGraphModel>
   </diagram>
   <diagram id="dU7oRnLaEhQmlUM4CrEd" name="Page-23">
-    <mxGraphModel dx="1610" dy="1345" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+    <mxGraphModel grid="1" page="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -7772,6 +7772,225 @@
         </UserObject>
         <UserObject label="" mermaidId="e:TranslateEngine-&gt;MyMemoryEngine#0" mermaidBaseStyle="curved=1;startArrow=mermaidExtension;startSize=17;startFill=0;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.64;entryX=0.5;entryY=0;" mermaidBaseValue="" id="WqfRKC71p9AKfbf0eNmt-85">
           <mxCell edge="1" parent="WqfRKC71p9AKfbf0eNmt-1" source="WqfRKC71p9AKfbf0eNmt-29" style="curved=1;startArrow=mermaidExtension;startSize=17;startFill=0;endArrow=none;exitX=1;exitY=0.25;entryX=0;entryY=0.5;rounded=0;entryDx=0;entryDy=0;exitDx=0;exitDy=0;fillOpacity=0;fontStyle=1;fontSize=18;" target="WqfRKC71p9AKfbf0eNmt-52">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="FLs7BFifOD4ehtEam6SX" name="Page-24">
+    <mxGraphModel dx="1118" dy="1076" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <UserObject label="" mermaidData="{&#xa;  &quot;data&quot;: &quot;classDiagram\n    class AnalysService {\n        -Language nlp\n        +analysis(sentences) AsyncGenerator\n        +token_analysis(doc_or_span) list\n        +extract_structure(sent) SentenceStructure\n        +analyze_sentence_rules(sent, structure) SentenceAnalysisInfo\n    }\n\n    class VocabService {\n        -VocabRepository repo\n        -EmbeddingService embedding_service\n        -IpaService ipa_service\n        +extract_and_save_vocab(sentences, user_id) AsyncGenerator\n    }\n\n    class EmbeddingService {\n        +get_embedding(text) ndarray\n        +get_embeddings_batch(texts, batch_size) list\n        +compute_cosine_similarity(text1, text2) float\n        +compute_vector_similarity(vec1, vec2) float\n    }\n\n    class IpaService {\n        +get_ipa(text) str\n        +get_ipa_for_words(words) dict\n        +convert_arpabet_to_ipa(phonemes) str\n    }\n\n    class WordEnrichService {\n        -IpaService ipa_service\n        -VocabService vocab_service\n        +enrich_word(word, user_id) dict\n        +get_word_details(word, user_id) dict\n    }\n\n    class AIVocabAssistant {\n        +verify_user_words(user_id, client) dict\n        +get_delete_options_count(user_id, client) dict\n        +delete_words_by_option(user_id, option, client) dict\n        +analyze_user_proficiency(user_id, client) dict\n        +get_cached_analysis(user_id, client) dict\n    }\n\n    class StatsService {\n        -StatsRepository repo\n        +update_statistics(sentences, user_id) None\n    }\n\n    class VocabRepository {\n        -SupabaseVocabRepository supabase_repo\n        -OrderedDict _store\n        +save_vocab_item(item, user_id) VocabItem\n        +get_vocab_item(word, context_id) VocabItem\n        +get_user_word_with_meanings(user_id, word) dict\n        +get_due_reviews(user_id, limit) list\n    }\n\n    class SupabaseVocabRepository {\n        -Client client\n        +get_or_create_word(word_text) dict\n        +upsert_sense(sense) dict\n        +record_user_word(user_id, word_id) dict\n        +record_user_sense_progress(user_id, sense_id) dict\n        +save_translation_vocab_item(item, user_id) dict\n    }\n\n    class StatsRepository {\n        +update_word_occurrence(word, stats_data) None\n        +get_word_stat(word) WordStatItem\n    }\n\n    class VocabItem {\n        &lt;&lt;DTO&gt;&gt;\n        +str word\n        +str contextual_meaning\n        +str definition_vi\n        +str sense_id\n        +str pos\n        +str ipa\n        +float similarity_score\n    }\n\n    class AIProfileAnalysis {\n        &lt;&lt;DTO&gt;&gt;\n        +str summary\n        +CEFRBreakdown cefr_breakdown\n        +list~SuggestedTheme~ suggested_themes\n    }\n\n    VocabService *-- VocabRepository\n    VocabService *-- EmbeddingService\n    VocabService *-- IpaService\n    VocabService ..&gt; VocabItem : xuất &amp; lưu\n    VocabRepository *-- SupabaseVocabRepository\n    WordEnrichService --&gt; VocabService : dùng WSD &amp; synonym\n    WordEnrichService --&gt; IpaService : lấy IPA\n    StatsService *-- StatsRepository\n    AIVocabAssistant ..&gt; AIProfileAnalysis : tạo phân tích CEFR&quot;,&#xa;  &quot;config&quot;: null&#xa;}" id="56jnRuywZ8Z0TmI6GK9M-1">
+          <mxCell connectable="0" parent="1" style="group;transparentBounds=1;editIcon=1;lockedGroup=0;groupPadding=10;fillOpacity=0;fontSize=17;" vertex="1">
+            <mxGeometry as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="&lt;b&gt;VocabService&lt;/b&gt;" mermaidId="n:VocabService" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;VocabService&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-9">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="192" width="518" x="1137" y="310" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-10" parent="56jnRuywZ8Z0TmI6GK9M-9" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-VocabRepository repo" vertex="1">
+          <mxGeometry height="24" width="518" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-11" parent="56jnRuywZ8Z0TmI6GK9M-9" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-EmbeddingService embedding_service" vertex="1">
+          <mxGeometry height="24" width="518" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-12" parent="56jnRuywZ8Z0TmI6GK9M-9" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-IpaService ipa_service" vertex="1">
+          <mxGeometry height="24" width="518" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-13" parent="56jnRuywZ8Z0TmI6GK9M-9" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="518" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-14" parent="56jnRuywZ8Z0TmI6GK9M-9" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+extract_and_save_vocab(sentences, user_id) AsyncGenerator" vertex="1">
+          <mxGeometry height="24" width="518" y="156" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;EmbeddingService&lt;/b&gt;" mermaidId="n:EmbeddingService" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;EmbeddingService&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-15">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="192" width="426" x="1420" y="640" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-16" parent="56jnRuywZ8Z0TmI6GK9M-15" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="426" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-17" parent="56jnRuywZ8Z0TmI6GK9M-15" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_embedding(text) ndarray" vertex="1">
+          <mxGeometry height="24" width="426" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-18" parent="56jnRuywZ8Z0TmI6GK9M-15" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_embeddings_batch(texts, batch_size) list" vertex="1">
+          <mxGeometry height="24" width="426" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-19" parent="56jnRuywZ8Z0TmI6GK9M-15" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+compute_cosine_similarity(text1, text2) float" vertex="1">
+          <mxGeometry height="24" width="426" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-20" parent="56jnRuywZ8Z0TmI6GK9M-15" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+compute_vector_similarity(vec1, vec2) float" vertex="1">
+          <mxGeometry height="24" width="426" y="156" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;IpaService&lt;/b&gt;" mermaidId="n:IpaService" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;IpaService&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-21">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="168" width="349" x="1779" y="334" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-22" parent="56jnRuywZ8Z0TmI6GK9M-21" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="349" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-23" parent="56jnRuywZ8Z0TmI6GK9M-21" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_ipa(text) str" vertex="1">
+          <mxGeometry height="24" width="349" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-24" parent="56jnRuywZ8Z0TmI6GK9M-21" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_ipa_for_words(words) dict" vertex="1">
+          <mxGeometry height="24" width="349" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-25" parent="56jnRuywZ8Z0TmI6GK9M-21" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+convert_arpabet_to_ipa(phonemes) str" vertex="1">
+          <mxGeometry height="24" width="349" y="132" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;WordEnrichService&lt;/b&gt;" mermaidId="n:WordEnrichService" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;WordEnrichService&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-26">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="192" width="366" x="1319" y="30" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-27" parent="56jnRuywZ8Z0TmI6GK9M-26" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-IpaService ipa_service" vertex="1">
+          <mxGeometry height="24" width="366" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-28" parent="56jnRuywZ8Z0TmI6GK9M-26" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-VocabService vocab_service" vertex="1">
+          <mxGeometry height="24" width="366" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-29" parent="56jnRuywZ8Z0TmI6GK9M-26" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="366" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-30" parent="56jnRuywZ8Z0TmI6GK9M-26" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+enrich_word(word, user_id) dict" vertex="1">
+          <mxGeometry height="24" width="366" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-31" parent="56jnRuywZ8Z0TmI6GK9M-26" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_word_details(word, user_id) dict" vertex="1">
+          <mxGeometry height="24" width="366" y="156" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;VocabRepository&lt;/b&gt;" mermaidId="n:VocabRepository" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;VocabRepository&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-43">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="240" width="455" x="920" y="620" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-44" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-SupabaseVocabRepository supabase_repo" vertex="1">
+          <mxGeometry height="24" width="455" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-45" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-OrderedDict _store" vertex="1">
+          <mxGeometry height="24" width="455" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-46" parent="56jnRuywZ8Z0TmI6GK9M-43" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="455" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-47" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+save_vocab_item(item, user_id) VocabItem" vertex="1">
+          <mxGeometry height="24" width="455" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-48" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_vocab_item(word, context_id) VocabItem" vertex="1">
+          <mxGeometry height="24" width="455" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-49" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_user_word_with_meanings(user_id, word) dict" vertex="1">
+          <mxGeometry height="24" width="455" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-50" parent="56jnRuywZ8Z0TmI6GK9M-43" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_due_reviews(user_id, limit) list" vertex="1">
+          <mxGeometry height="24" width="455" y="204" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;SupabaseVocabRepository&lt;/b&gt;" mermaidId="n:SupabaseVocabRepository" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;SupabaseVocabRepository&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-51">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="240" width="493" x="901" y="940" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-52" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="-Client client" vertex="1">
+          <mxGeometry height="24" width="493" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-53" parent="56jnRuywZ8Z0TmI6GK9M-51" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="493" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-54" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+get_or_create_word(word_text) dict" vertex="1">
+          <mxGeometry height="24" width="493" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-55" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+upsert_sense(sense) dict" vertex="1">
+          <mxGeometry height="24" width="493" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-56" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+record_user_word(user_id, word_id) dict" vertex="1">
+          <mxGeometry height="24" width="493" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-57" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+record_user_sense_progress(user_id, sense_id) dict" vertex="1">
+          <mxGeometry height="24" width="493" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-58" parent="56jnRuywZ8Z0TmI6GK9M-51" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+save_translation_vocab_item(item, user_id) dict" vertex="1">
+          <mxGeometry height="24" width="493" y="204" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;b&gt;VocabItem&lt;/b&gt;" mermaidId="n:VocabItem" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;VocabItem&lt;/b&gt;" id="56jnRuywZ8Z0TmI6GK9M-63">
+          <mxCell parent="56jnRuywZ8Z0TmI6GK9M-1" style="swimlane;html=1;fontStyle=1;fontSize=17;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="288" width="240" x="1888" y="544" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-64" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;html=1;align=center;verticalAlign=middle;fontSize=17;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="240" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-65" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str word" vertex="1">
+          <mxGeometry height="24" width="240" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-66" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str contextual_meaning" vertex="1">
+          <mxGeometry height="24" width="240" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-67" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str definition_vi" vertex="1">
+          <mxGeometry height="24" width="240" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-68" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str sense_id" vertex="1">
+          <mxGeometry height="24" width="240" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-69" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str pos" vertex="1">
+          <mxGeometry height="24" width="240" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-70" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+str ipa" vertex="1">
+          <mxGeometry height="24" width="240" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-71" parent="56jnRuywZ8Z0TmI6GK9M-63" style="text;fontSize=17;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" value="+float similarity_score" vertex="1">
+          <mxGeometry height="24" width="240" y="228" as="geometry" />
+        </mxCell>
+        <mxCell id="56jnRuywZ8Z0TmI6GK9M-72" parent="56jnRuywZ8Z0TmI6GK9M-63" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontSize=17;" vertex="1">
+          <mxGeometry height="24" width="240" y="252" as="geometry" />
+        </mxCell>
+        <UserObject label="" mermaidId="e:VocabService-&gt;VocabRepository#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0;exitY=0.83;entryX=0.5;entryY=0;" mermaidBaseValue="" id="56jnRuywZ8Z0TmI6GK9M-79">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;entryX=0.5;entryY=0;rounded=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;fontSize=17;" target="56jnRuywZ8Z0TmI6GK9M-43">
+            <mxGeometry relative="1" as="geometry">
+              <mxPoint x="1320" y="500" as="sourcePoint" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:VocabService-&gt;EmbeddingService#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.42;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="" id="56jnRuywZ8Z0TmI6GK9M-80">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;entryX=0.5;entryY=0;rounded=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;fontSize=17;" target="56jnRuywZ8Z0TmI6GK9M-15">
+            <mxGeometry relative="1" as="geometry">
+              <mxPoint x="1469" y="502" as="sourcePoint" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:VocabService-&gt;IpaService#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.81;exitY=1;entryX=0.29;entryY=0;" mermaidBaseValue="" id="56jnRuywZ8Z0TmI6GK9M-81">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-10" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=1;exitY=0.5;entryX=0.29;entryY=0;rounded=0;exitDx=0;exitDy=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;fontSize=17;" target="56jnRuywZ8Z0TmI6GK9M-21">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="xuất &amp;amp; lưu" mermaidId="e:VocabService-&gt;VocabItem#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.93;entryX=0;entryY=0.25;" mermaidBaseValue="xuất &amp; lưu" id="56jnRuywZ8Z0TmI6GK9M-82">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-9" style="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=17;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.93;entryX=0;entryY=0.25;fixDash=1;rounded=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;" target="56jnRuywZ8Z0TmI6GK9M-63">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:VocabRepository-&gt;SupabaseVocabRepository#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.5;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="" id="56jnRuywZ8Z0TmI6GK9M-83">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-43" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;rounded=0;fillOpacity=0;fontSize=17;" target="56jnRuywZ8Z0TmI6GK9M-51">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="dùng WSD &amp;amp; synonym" mermaidId="e:WordEnrichService-&gt;VocabService#0" mermaidBaseStyle="curved=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0.21;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="dùng WSD &amp; synonym" id="56jnRuywZ8Z0TmI6GK9M-84">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-26" style="curved=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=17;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0.21;exitY=1;entryX=0.5;entryY=0;rounded=0;fillOpacity=0;" target="56jnRuywZ8Z0TmI6GK9M-9">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="1396" y="273" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="lấy IPA" mermaidId="e:WordEnrichService-&gt;IpaService#0" mermaidBaseStyle="curved=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.83;entryX=0.77;entryY=0;" mermaidBaseValue="lấy IPA" id="56jnRuywZ8Z0TmI6GK9M-85">
+          <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-26" style="curved=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=17;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.83;entryX=0.77;entryY=0;rounded=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;" target="56jnRuywZ8Z0TmI6GK9M-21">
             <mxGeometry relative="1" as="geometry" />
           </mxCell>
         </UserObject>
