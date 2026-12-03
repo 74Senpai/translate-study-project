@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" pages="24">
+<mxfile host="app.diagrams.net" pages="25">
   <diagram name="uc-tong-quat" id="EezT0VMzchorUU5BGZjp">
     <mxGraphModel dx="1414" dy="727" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
       <root>
@@ -7992,6 +7992,393 @@
         <UserObject label="lấy IPA" mermaidId="e:WordEnrichService-&gt;IpaService#0" mermaidBaseStyle="curved=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.83;entryX=0.77;entryY=0;" mermaidBaseValue="lấy IPA" id="56jnRuywZ8Z0TmI6GK9M-85">
           <mxCell edge="1" parent="56jnRuywZ8Z0TmI6GK9M-1" source="56jnRuywZ8Z0TmI6GK9M-26" style="curved=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=17;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.83;entryX=0.77;entryY=0;rounded=0;edgeStyle=orthogonalEdgeStyle;fillOpacity=0;" target="56jnRuywZ8Z0TmI6GK9M-21">
             <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="rnwTTbtUZQeiwJu75avR" name="Page-25">
+    <mxGraphModel dx="2430" dy="1793" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <UserObject label="" mermaidData="{&#xa;  &quot;data&quot;: &quot;classDiagram\n    class FlashcardService {\n        -FlashcardRepository repo\n        -AIFlashcardGenerator ai_generator\n        +list_sets(user_id) list\n        +get_set_by_id(set_id, user_id) dict\n        +create_set(data, creator_id) dict\n        +update_set(set_id, data) dict\n        +delete_set(set_id) bool\n        +join_private_set(invite_code, user_id) dict\n        +start_session(set_id, user_id) FlashcardSessionStartResponse\n        +start_session_by_box(set_id, box_number, user_id) FlashcardSessionStartResponse\n        +submit_answer(req, user_id) SubmitAnswerResponse\n        +complete_session(req, user_id) SessionCompletedResponse\n        +generate_ai_cards(req) list~FlashcardCard~\n        +get_user_leitner_stats(user_id) dict\n    }\n\n    class FlashcardRepository {\n        +get_all_sets(user_id) list\n        +get_set_by_id(set_id) dict\n        +create_set(data, creator_id) dict\n        +create_session(session_data) None\n        +get_session(session_id) dict\n        +get_user_usage(user_id, set_id) dict\n        +increment_usage(user_id, set_id) None\n        +update_user_word_proficiency(user_id, word, is_correct) dict\n        +get_user_leitner_box_stats(user_id) dict\n        +get_repetition_loops() list\n        +update_repetition_loops(boxes) list\n    }\n\n    class AIFlashcardGenerator {\n        +generate_cards(req) list~FlashcardCard~\n    }\n\n    class DynamicGenerator {\n        +generate_user_dynamic_cards(user_id, settings)$ list~FlashcardCard~\n        +generate_user_dynamic_cards_for_box(user_id, box, settings)$ list~FlashcardCard~\n        +generate_system_dynamic_cards(settings)$ list~FlashcardCard~\n    }\n\n    class ScoringEngine {\n        +calculate_correct_score(time_spent, time_limit)$ int\n        +calculate_incorrect_penalty(proficiency)$ float\n        +get_allowed_task_types_by_proficiency(proficiency)$ list~str~\n        +select_appropriate_task_type(proficiency, allowed)$ str\n        +extract_english_words(text)$ list~str~\n    }\n\n    class FlashcardSetCreate {\n        &lt;&lt;DTO&gt;&gt;\n        +str title\n        +bool is_public\n        +str set_type\n        +str invite_code\n        +FlashcardSettings settings\n        +list~FlashcardCard~ cards\n    }\n\n    class FlashcardSettings {\n        &lt;&lt;DTO&gt;&gt;\n        +int total_cards\n        +list~str~ allowed_task_types\n        +int per_card_timer\n        +int daily_limit\n        +str reset_time\n        +LeitnerConfig leitner_config\n    }\n\n    class LeitnerConfig {\n        &lt;&lt;DTO&gt;&gt;\n        +list~int~ boxes\n        +str priority\n        +float min_threshold\n        +float max_threshold\n    }\n\n    class FlashcardCard {\n        &lt;&lt;DTO&gt;&gt;\n        +str id\n        +str word\n        +str meaning\n        +str ipa\n        +str selected_task_type\n        +float user_proficiency\n        +int leitner_box\n    }\n\n    class SubmitAnswerRequest {\n        &lt;&lt;DTO&gt;&gt;\n        +str session_id\n        +str card_id\n        +str word\n        +bool is_correct\n        +str task_type\n        +float time_spent\n    }\n\n    class SubmitAnswerResponse {\n        &lt;&lt;DTO&gt;&gt;\n        +int points_earned\n        +float new_proficiency\n        +int new_box\n    }\n\n    FlashcardService *-- FlashcardRepository\n    FlashcardService *-- AIFlashcardGenerator\n    FlashcardService ..&gt; DynamicGenerator : sinh thẻ động\n    FlashcardService ..&gt; ScoringEngine : chấm điểm &amp; chọn dạng bài\n    FlashcardService ..&gt; FlashcardSetCreate : tạo bộ thẻ\n    FlashcardService ..&gt; SubmitAnswerRequest : nhận bài làm\n    FlashcardService ..&gt; SubmitAnswerResponse : trả kết quả\n    FlashcardSetCreate *-- FlashcardSettings\n    FlashcardSetCreate *-- FlashcardCard\n    FlashcardSettings *-- LeitnerConfig&quot;,&#xa;  &quot;config&quot;: null&#xa;}" id="iHB1BHdqRFyDlMvc0r1J-1">
+          <mxCell connectable="0" parent="1" style="group;transparentBounds=1;editIcon=1;lockedGroup=0;groupPadding=10;fillOpacity=0;fontStyle=1" vertex="1">
+            <mxGeometry as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="&lt;span&gt;FlashcardService&lt;/span&gt;" mermaidId="n:FlashcardService" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;FlashcardService&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-2">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="432" width="683" x="1712" y="30" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-3" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="-FlashcardRepository repo" vertex="1">
+          <mxGeometry height="24" width="683" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-4" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="-AIFlashcardGenerator ai_generator" vertex="1">
+          <mxGeometry height="24" width="683" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-5" parent="iHB1BHdqRFyDlMvc0r1J-2" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="683" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-6" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+list_sets(user_id) list" vertex="1">
+          <mxGeometry height="24" width="683" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-7" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_set_by_id(set_id, user_id) dict" vertex="1">
+          <mxGeometry height="24" width="683" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-8" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+create_set(data, creator_id) dict" vertex="1">
+          <mxGeometry height="24" width="683" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-9" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+update_set(set_id, data) dict" vertex="1">
+          <mxGeometry height="24" width="683" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-10" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+delete_set(set_id) bool" vertex="1">
+          <mxGeometry height="24" width="683" y="228" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-11" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+join_private_set(invite_code, user_id) dict" vertex="1">
+          <mxGeometry height="24" width="683" y="252" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-12" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+start_session(set_id, user_id) FlashcardSessionStartResponse" vertex="1">
+          <mxGeometry height="24" width="683" y="276" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-13" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+start_session_by_box(set_id, box_number, user_id) FlashcardSessionStartResponse" vertex="1">
+          <mxGeometry height="24" width="683" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-14" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+submit_answer(req, user_id) SubmitAnswerResponse" vertex="1">
+          <mxGeometry height="24" width="683" y="324" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-15" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+complete_session(req, user_id) SessionCompletedResponse" vertex="1">
+          <mxGeometry height="24" width="683" y="348" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-16" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+generate_ai_cards(req) list&lt;FlashcardCard&gt;" vertex="1">
+          <mxGeometry height="24" width="683" y="372" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-17" parent="iHB1BHdqRFyDlMvc0r1J-2" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_user_leitner_stats(user_id) dict" vertex="1">
+          <mxGeometry height="24" width="683" y="396" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;FlashcardRepository&lt;/span&gt;" mermaidId="n:FlashcardRepository" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;FlashcardRepository&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-18">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="360" width="550" x="1320" y="1160" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-19" parent="iHB1BHdqRFyDlMvc0r1J-18" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="550" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-20" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_all_sets(user_id) list" vertex="1">
+          <mxGeometry height="24" width="550" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-21" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_set_by_id(set_id) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-22" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+create_set(data, creator_id) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-23" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+create_session(session_data) None" vertex="1">
+          <mxGeometry height="24" width="550" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-24" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_session(session_id) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-25" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_user_usage(user_id, set_id) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-26" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+increment_usage(user_id, set_id) None" vertex="1">
+          <mxGeometry height="24" width="550" y="228" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-27" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+update_user_word_proficiency(user_id, word, is_correct) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="252" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-28" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_user_leitner_box_stats(user_id) dict" vertex="1">
+          <mxGeometry height="24" width="550" y="276" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-29" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_repetition_loops() list" vertex="1">
+          <mxGeometry height="24" width="550" y="300" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-30" parent="iHB1BHdqRFyDlMvc0r1J-18" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+update_repetition_loops(boxes) list" vertex="1">
+          <mxGeometry height="24" width="550" y="324" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;AIFlashcardGenerator&lt;/span&gt;" mermaidId="n:AIFlashcardGenerator" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;AIFlashcardGenerator&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-31">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="120" width="401" x="1100" y="656" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-32" parent="iHB1BHdqRFyDlMvc0r1J-31" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="401" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-33" parent="iHB1BHdqRFyDlMvc0r1J-31" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+generate_cards(req) list&lt;FlashcardCard&gt;" vertex="1">
+          <mxGeometry height="24" width="401" y="84" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;DynamicGenerator&lt;/span&gt;" mermaidId="n:DynamicGenerator" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;DynamicGenerator&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-34">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="168" width="699" x="1320" y="900" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-35" parent="iHB1BHdqRFyDlMvc0r1J-34" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="699" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-36" parent="iHB1BHdqRFyDlMvc0r1J-34" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+generate_user_dynamic_cards(user_id, settings) list&lt;FlashcardCard&gt;" vertex="1">
+          <mxGeometry height="24" width="699" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-37" parent="iHB1BHdqRFyDlMvc0r1J-34" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+generate_user_dynamic_cards_for_box(user_id, box, settings) list&lt;FlashcardCard&gt;" vertex="1">
+          <mxGeometry height="24" width="699" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-38" parent="iHB1BHdqRFyDlMvc0r1J-34" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+generate_system_dynamic_cards(settings) list&lt;FlashcardCard&gt;" vertex="1">
+          <mxGeometry height="24" width="699" y="132" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;ScoringEngine&lt;/span&gt;" mermaidId="n:ScoringEngine" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;ScoringEngine&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-39">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=48;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="216" width="531" x="1610" y="608" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-40" parent="iHB1BHdqRFyDlMvc0r1J-39" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="531" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-41" parent="iHB1BHdqRFyDlMvc0r1J-39" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+calculate_correct_score(time_spent, time_limit) int" vertex="1">
+          <mxGeometry height="24" width="531" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-42" parent="iHB1BHdqRFyDlMvc0r1J-39" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+calculate_incorrect_penalty(proficiency) float" vertex="1">
+          <mxGeometry height="24" width="531" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-43" parent="iHB1BHdqRFyDlMvc0r1J-39" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+get_allowed_task_types_by_proficiency(proficiency) list&lt;str&gt;" vertex="1">
+          <mxGeometry height="24" width="531" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-44" parent="iHB1BHdqRFyDlMvc0r1J-39" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+select_appropriate_task_type(proficiency, allowed) str" vertex="1">
+          <mxGeometry height="24" width="531" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-45" parent="iHB1BHdqRFyDlMvc0r1J-39" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+extract_english_words(text) list&lt;str&gt;" vertex="1">
+          <mxGeometry height="24" width="531" y="180" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;FlashcardSetCreate&lt;/span&gt;" mermaidId="n:FlashcardSetCreate" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;FlashcardSetCreate&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-46">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="264" width="288" x="2177" y="608" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-47" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="288" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-48" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str title" vertex="1">
+          <mxGeometry height="24" width="288" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-49" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+bool is_public" vertex="1">
+          <mxGeometry height="24" width="288" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-50" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str set_type" vertex="1">
+          <mxGeometry height="24" width="288" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-51" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str invite_code" vertex="1">
+          <mxGeometry height="24" width="288" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-52" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+FlashcardSettings settings" vertex="1">
+          <mxGeometry height="24" width="288" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-53" parent="iHB1BHdqRFyDlMvc0r1J-46" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+list&lt;FlashcardCard&gt; cards" vertex="1">
+          <mxGeometry height="24" width="288" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-54" parent="iHB1BHdqRFyDlMvc0r1J-46" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="288" y="228" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;FlashcardSettings&lt;/span&gt;" mermaidId="n:FlashcardSettings" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;FlashcardSettings&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-55">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="264" width="299" x="2030" y="992" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-56" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="299" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-57" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int total_cards" vertex="1">
+          <mxGeometry height="24" width="299" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-58" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+list&lt;str&gt; allowed_task_types" vertex="1">
+          <mxGeometry height="24" width="299" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-59" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int per_card_timer" vertex="1">
+          <mxGeometry height="24" width="299" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-60" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int daily_limit" vertex="1">
+          <mxGeometry height="24" width="299" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-61" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str reset_time" vertex="1">
+          <mxGeometry height="24" width="299" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-62" parent="iHB1BHdqRFyDlMvc0r1J-55" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+LeitnerConfig leitner_config" vertex="1">
+          <mxGeometry height="24" width="299" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-63" parent="iHB1BHdqRFyDlMvc0r1J-55" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="299" y="228" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;LeitnerConfig&lt;/span&gt;" mermaidId="n:LeitnerConfig" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;LeitnerConfig&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-64">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="216" width="226" x="2066" y="1318" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-65" parent="iHB1BHdqRFyDlMvc0r1J-64" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="226" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-66" parent="iHB1BHdqRFyDlMvc0r1J-64" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+list&lt;int&gt; boxes" vertex="1">
+          <mxGeometry height="24" width="226" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-67" parent="iHB1BHdqRFyDlMvc0r1J-64" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str priority" vertex="1">
+          <mxGeometry height="24" width="226" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-68" parent="iHB1BHdqRFyDlMvc0r1J-64" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+float min_threshold" vertex="1">
+          <mxGeometry height="24" width="226" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-69" parent="iHB1BHdqRFyDlMvc0r1J-64" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+float max_threshold" vertex="1">
+          <mxGeometry height="24" width="226" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-70" parent="iHB1BHdqRFyDlMvc0r1J-64" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="226" y="180" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;FlashcardCard&lt;/span&gt;" mermaidId="n:FlashcardCard" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;FlashcardCard&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-71">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="288" width="246" x="2378" y="980" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-72" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="246" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-73" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str id" vertex="1">
+          <mxGeometry height="24" width="246" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-74" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str word" vertex="1">
+          <mxGeometry height="24" width="246" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-75" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str meaning" vertex="1">
+          <mxGeometry height="24" width="246" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-76" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str ipa" vertex="1">
+          <mxGeometry height="24" width="246" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-77" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str selected_task_type" vertex="1">
+          <mxGeometry height="24" width="246" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-78" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+float user_proficiency" vertex="1">
+          <mxGeometry height="24" width="246" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-79" parent="iHB1BHdqRFyDlMvc0r1J-71" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int leitner_box" vertex="1">
+          <mxGeometry height="24" width="246" y="228" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-80" parent="iHB1BHdqRFyDlMvc0r1J-71" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="246" y="252" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;SubmitAnswerRequest&lt;/span&gt;" mermaidId="n:SubmitAnswerRequest" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;SubmitAnswerRequest&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-81">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="264" width="231" x="2540" y="610" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-82" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="231" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-83" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str session_id" vertex="1">
+          <mxGeometry height="24" width="231" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-84" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str card_id" vertex="1">
+          <mxGeometry height="24" width="231" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-85" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str word" vertex="1">
+          <mxGeometry height="24" width="231" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-86" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+bool is_correct" vertex="1">
+          <mxGeometry height="24" width="231" y="156" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-87" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+str task_type" vertex="1">
+          <mxGeometry height="24" width="231" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-88" parent="iHB1BHdqRFyDlMvc0r1J-81" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+float time_spent" vertex="1">
+          <mxGeometry height="24" width="231" y="204" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-89" parent="iHB1BHdqRFyDlMvc0r1J-81" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="231" y="228" as="geometry" />
+        </mxCell>
+        <UserObject label="&lt;span&gt;SubmitAnswerResponse&lt;/span&gt;" mermaidId="n:SubmitAnswerResponse" mermaidBaseStyle="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fillColor=light-dark(#ECECFF,#1f2020);strokeColor=light-dark(#9370DB,#cccccc);fontColor=light-dark(#333333,#cccccc);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;" mermaidBaseValue="&lt;b&gt;SubmitAnswerResponse&lt;/b&gt;" id="iHB1BHdqRFyDlMvc0r1J-90">
+          <mxCell parent="iHB1BHdqRFyDlMvc0r1J-1" style="swimlane;html=1;fontStyle=1;fontSize=16;align=center;verticalAlign=middle;horizontal=1;childLayout=stackLayout;startSize=72;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginTop=12;marginBottom=12;stackSpacing=0;swimlaneFillColor=light-dark(#ECECFF,#1f2020);whiteSpace=wrap;spacingTop=24;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;" vertex="1">
+            <mxGeometry height="192" width="272" x="2540" y="114" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-91" parent="iHB1BHdqRFyDlMvc0r1J-90" style="text;html=1;align=center;verticalAlign=middle;fontSize=16;movable=0;resizable=0;rotatable=0;points=[];fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="«DTO»" vertex="1">
+          <mxGeometry height="24" width="272" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-92" parent="iHB1BHdqRFyDlMvc0r1J-90" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int points_earned" vertex="1">
+          <mxGeometry height="24" width="272" y="84" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-93" parent="iHB1BHdqRFyDlMvc0r1J-90" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+float new_proficiency" vertex="1">
+          <mxGeometry height="24" width="272" y="108" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-94" parent="iHB1BHdqRFyDlMvc0r1J-90" style="text;fontSize=16;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=12;spacingBottom=2;overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fillOpacity=0;fontStyle=1" value="+int new_box" vertex="1">
+          <mxGeometry height="24" width="272" y="132" as="geometry" />
+        </mxCell>
+        <mxCell id="iHB1BHdqRFyDlMvc0r1J-95" parent="iHB1BHdqRFyDlMvc0r1J-90" style="line;strokeWidth=1;spacingLeft=3;spacingRight=3;rotatable=0;points=[];fillOpacity=0;fontStyle=1" vertex="1">
+          <mxGeometry height="24" width="272" y="156" as="geometry" />
+        </mxCell>
+        <UserObject label="" mermaidId="e:FlashcardService-&gt;FlashcardRepository#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0;exitY=0.61;entryX=0.5;entryY=0;" mermaidBaseValue="" id="iHB1BHdqRFyDlMvc0r1J-96">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-4" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0;exitY=0.5;entryX=0;entryY=0;rounded=0;exitDx=0;exitDy=0;entryDx=0;entryDy=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-18">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="1140" y="300" />
+                <mxPoint x="1010" y="540" />
+                <mxPoint x="1110" y="980" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:FlashcardService-&gt;AIFlashcardGenerator#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0;exitY=0.66;entryX=0.5;entryY=0;" mermaidBaseValue="" id="iHB1BHdqRFyDlMvc0r1J-97">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-2" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0;exitY=0.66;entryX=1;entryY=0;rounded=0;entryDx=0;entryDy=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-31">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="sinh thẻ động" mermaidId="e:FlashcardService-&gt;DynamicGenerator#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0;exitY=0.8;entryX=0.5;entryY=0;" mermaidBaseValue="sinh thẻ động" id="iHB1BHdqRFyDlMvc0r1J-98">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" style="dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);entryX=0.25;entryY=0;fixDash=1;rounded=0;entryDx=0;entryDy=0;edgeStyle=orthogonalEdgeStyle;curved=1;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-34">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="1570" y="460" />
+                <mxPoint x="1570" y="900" />
+              </Array>
+              <mxPoint x="1712" y="460" as="sourcePoint" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="chấm điểm &amp;amp; chọn dạng bài" mermaidId="e:FlashcardService-&gt;ScoringEngine#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0.5;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="chấm điểm &amp; chọn dạng bài" id="iHB1BHdqRFyDlMvc0r1J-99">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-2" style="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0.25;exitY=1;entryX=0.5;entryY=0;fixDash=1;rounded=0;exitDx=0;exitDy=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-39">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="tạo bộ thẻ" mermaidId="e:FlashcardService-&gt;FlashcardSetCreate#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.94;entryX=0.5;entryY=0;" mermaidBaseValue="tạo bộ thẻ" id="iHB1BHdqRFyDlMvc0r1J-100">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-2" style="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=0.75;exitY=1;entryX=0.5;entryY=0;fixDash=1;rounded=0;exitDx=0;exitDy=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-46">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="nhận bài làm" mermaidId="e:FlashcardService-&gt;SubmitAnswerRequest#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.76;entryX=0.5;entryY=0;" mermaidBaseValue="nhận bài làm" id="iHB1BHdqRFyDlMvc0r1J-101">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-2" style="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.76;entryX=0.5;entryY=0;fixDash=1;rounded=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-81">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points">
+                <mxPoint x="2822" y="499" />
+              </Array>
+            </mxGeometry>
+          </mxCell>
+        </UserObject>
+        <UserObject label="trả kết quả" mermaidId="e:FlashcardService-&gt;SubmitAnswerResponse#0" mermaidBaseStyle="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;strokeColor=light-dark(#333333,#cccccc);html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.69;entryX=0.5;entryY=0;" mermaidBaseValue="trả kết quả" id="iHB1BHdqRFyDlMvc0r1J-102">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-2" style="curved=1;dashed=1;startArrow=none;endArrow=classic;endSize=9;html=1;fontSize=16;labelBackgroundColor=light-dark(#ECECFF,#1f2020);fontFamily=Trebuchet MS,Verdana,Arial,sans-serif;fontColor=light-dark(#333333,#cccccc);exitX=1;exitY=0.69;entryX=0;entryY=0.5;fixDash=1;rounded=0;entryDx=0;entryDy=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-94">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:FlashcardSetCreate-&gt;FlashcardSettings#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.14;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="" id="iHB1BHdqRFyDlMvc0r1J-103">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-46" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0.14;exitY=1;entryX=0.5;entryY=0;rounded=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-55">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:FlashcardSetCreate-&gt;FlashcardCard#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.86;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="" id="iHB1BHdqRFyDlMvc0r1J-104">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-46" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0.86;exitY=1;entryX=0.5;entryY=0;rounded=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-71">
+            <mxGeometry relative="1" as="geometry" />
+          </mxCell>
+        </UserObject>
+        <UserObject label="" mermaidId="e:FlashcardSettings-&gt;LeitnerConfig#0" mermaidBaseStyle="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;strokeColor=light-dark(#333333,#cccccc);exitX=0.5;exitY=1;entryX=0.5;entryY=0;" mermaidBaseValue="" id="iHB1BHdqRFyDlMvc0r1J-105">
+          <mxCell edge="1" parent="iHB1BHdqRFyDlMvc0r1J-1" source="iHB1BHdqRFyDlMvc0r1J-55" style="curved=1;startArrow=mermaidDiamond;startSize=17;startFill=1;endArrow=none;exitX=0.5;exitY=1;entryX=0.5;entryY=0;rounded=0;fillOpacity=0;fontStyle=1" target="iHB1BHdqRFyDlMvc0r1J-64">
+            <mxGeometry relative="1" as="geometry">
+              <Array as="points" />
+            </mxGeometry>
           </mxCell>
         </UserObject>
       </root>
