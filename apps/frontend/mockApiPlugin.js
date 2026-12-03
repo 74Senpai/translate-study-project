@@ -857,16 +857,17 @@ function attachMockRoutes(middlewares) {
         }),
       );
 
-      const events = [
-        {
+      const events = [];
+      if (option.translate !== false) {
+        events.push({
           type_response: "TRANSLATE",
           data: {
             original_text: rawText,
             translated_text: translatedText,
             source_lang: sourceLang,
           },
-        },
-      ];
+        });
+      }
 
       if (option.analysis !== false) {
         events.push({

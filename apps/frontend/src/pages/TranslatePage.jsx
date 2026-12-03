@@ -113,13 +113,18 @@ export default function TranslatePage() {
               showDetails={showResultDetails}
             />
           )}
-          {(analysisData || isVocabLoading || (apiData?.vocabularies?.length || 0) > 0) && showAnalysis && (
-            <SentenceAnalysis
-              analysis={analysisData}
-              vocabularies={apiData?.vocabularies || []}
-              isVocabLoading={isVocabLoading}
-            />
-          )}
+          {(showAnalysis || showResultDetails) &&
+            (analysisData ||
+              isVocabLoading ||
+              (apiData?.vocabularies?.length || 0) > 0) && (
+              <SentenceAnalysis
+                analysis={analysisData}
+                vocabularies={apiData?.vocabularies || []}
+                isVocabLoading={isVocabLoading}
+                showGrammar={showAnalysis}
+                showVocab={showAnalysis || showResultDetails}
+              />
+            )}
           {/* <AdBanner
             dataAdSlot="7273812366"
             className="mt-6"

@@ -20,8 +20,74 @@ const DEBOUNCE_MS = 600;
  *  - error                     — error message string | null
  *  - activeFilters / toggleFilter / resetFilters — POS filter state
  */
+const mergeVocabList = (existingList = [], incomingList = []) => {
+  const merged = [...existingList];
+  const seen = new Map();
+  merged.forEach((v, idx) => {
+    const key = `${(v.word || "").toLowerCase()}::${(v.context_sentence || "").trim().toLowerCase()}`;
+    seen.set(key, idx);
+  });
+
+  for (const v of incomingList) {
+    const key = `${(v.word || "").toLowerCase()}::${(v.context_sentence || "").trim().toLowerCase()}`;
+    if (seen.has(key)) {
+      const idx = seen.get(key);
+      merged[idx] = { ...merged[idx], ...v };
+    } else {
+      seen.set(key, merged.length);
+      merged.push(v);
+    }
+  }
+  return merged;
+};
+
+const mergeVocabIntoPosTags = (posTags = [], vocabularies = []) => {
+  if (!Array.isArray(posTags) || posTags.length === 0) return posTags;
+  if (!Array.isArray(vocabularies) || vocabularies.length === 0) return posTags;
+
+  const bySentenceWord = new Map();
+  const byWord = new Map();
+
+  for (const v of vocabularies) {
+    if (!v?.word) continue;
+    const wKey = v.word.toLowerCase();
+    const sKey = (v.context_sentence || "").trim().toLowerCase();
+    if (sKey) {
+      bySentenceWord.set(`${wKey}::${sKey}`, v);
+    }
+    if (!byWord.has(wKey)) {
+      byWord.set(wKey, v);
+    }
+  }
+
+  return posTags.map((t) => {
+    const tWord = (t.text || "").toLowerCase();
+    const tLemma = (t.lemma || "").toLowerCase();
+    const tSentence = (t.sentence || "").trim().toLowerCase();
+
+    const vItem =
+      (tSentence && bySentenceWord.get(`${tWord}::${tSentence}`)) ||
+      (tSentence && bySentenceWord.get(`${tLemma}::${tSentence}`)) ||
+      byWord.get(tWord) ||
+      byWord.get(tLemma);
+
+    if (!vItem) return t;
+
+    return {
+      ...t,
+      meaning: vItem.contextual_meaning || t.meaning || "",
+      definition: vItem.concept_definition || t.definition || "",
+      definition_vi: vItem.definition_vi || t.definition_vi || "",
+      example: vItem.simple_example || t.example || "",
+      synonyms: vItem.synonyms?.length ? vItem.synonyms : (t.synonyms || []),
+      antonyms: vItem.antonyms?.length ? vItem.antonyms : (t.antonyms || []),
+      ipa: vItem.ipa || t.ipa || "",
+    };
+  });
+};
+
 export function useTranslate() {
-  const { isAuthenticated } = useAuth();
+  useAuth();
   const [inputText, setInputText] = useState("");
   const [mode, setMode] = useState(() => {
     const stored = localStorage.getItem("setting_translate_mode");
@@ -61,6 +127,40 @@ export function useTranslate() {
     Object.keys(POS_REFERENCE),
   );
 
+  // Refs to mirror current state & track what options have been fetched for the active input+mode
+  const apiDataRef = useRef(null);
+  const analysisDataRef = useRef(null);
+  const typoDataRef = useRef([]);
+  const controllerRef = useRef(null);
+  const fetchedRef = useRef({
+    key: "",
+    translate: false,
+    analysis: false,
+    vocab: false,
+    typo: false,
+    stats: false,
+  });
+  const inFlightRef = useRef({
+    key: "",
+    translate: false,
+    analysis: false,
+    vocab: false,
+    typo: false,
+    stats: false,
+  });
+
+  useEffect(() => {
+    apiDataRef.current = apiData;
+  }, [apiData]);
+
+  useEffect(() => {
+    analysisDataRef.current = analysisData;
+  }, [analysisData]);
+
+  useEffect(() => {
+    typoDataRef.current = typoData;
+  }, [typoData]);
+
   useEffect(() => {
     localStorage.setItem(
       "setting_show_result_details",
@@ -93,201 +193,352 @@ export function useTranslate() {
     setActiveFilters(Object.keys(POS_REFERENCE));
   }, []);
 
-  // AbortController ref to cancel in-flight requests
-  const controllerRef = useRef(null);
-
   const handleTranslate = useCallback(
-    async (text, currentMode, customOptions = null) => {
+    async (
+      text,
+      currentMode,
+      activeOptions,
+      { incremental = false, key = "" } = {},
+    ) => {
       if (!text.trim()) {
         setApiData(null);
         setAnalysisData(null);
         setTypoData([]);
         setBackendTypoWords([]);
         setError(null);
+        setIsLoading(false);
         setIsVocabLoading(false);
         return;
       }
 
-      const activeOptions = customOptions || {
-        translate: true,
-        analysis: Boolean(showAnalysis),
-        vocab: Boolean(showResultDetails),
-        typo: Boolean(showTypoSuggestions),
-        stats: true,
-      };
-
       setIsLoading(true);
-      setIsVocabLoading(Boolean(activeOptions.vocab));
+      if (activeOptions.vocab) {
+        setIsVocabLoading(true);
+      }
       setError(null);
 
       // Cancel any previous request
       if (controllerRef.current) {
         controllerRef.current.abort();
       }
-      controllerRef.current = new AbortController();
+      const controller = new AbortController();
+      controllerRef.current = controller;
 
-      // Accumulators for streaming data
+      if (!incremental) {
+        fetchedRef.current = {
+          key,
+          translate: false,
+          analysis: false,
+          vocab: false,
+          typo: false,
+          stats: false,
+        };
+      }
+      inFlightRef.current = {
+        key,
+        translate: Boolean(activeOptions.translate),
+        analysis: Boolean(activeOptions.analysis),
+        vocab: Boolean(activeOptions.vocab),
+        typo: Boolean(activeOptions.typo),
+        stats: Boolean(activeOptions.stats),
+      };
+
+      const existingApi = incremental ? apiDataRef.current : null;
       let accumApiData = {
-        translated_text: "",
+        translated_text: existingApi?.translated_text || "",
+        structure: existingApi?.structure || undefined,
         data: {
+          ...(existingApi?.data || {}),
           original_text: text,
-          translated_text: "",
+          translated_text: existingApi?.data?.translated_text || "",
           source_lang: currentMode?.source_lang || "vi",
         },
-        pos_tags: [],
-        vocabularies: [],
+        pos_tags:
+          incremental && !activeOptions.analysis && existingApi?.pos_tags
+            ? [...existingApi.pos_tags]
+            : [],
+        vocabularies:
+          incremental && !activeOptions.vocab && existingApi?.vocabularies
+            ? [...existingApi.vocabularies]
+            : [],
       };
-      let accumAnalysis = [];
-      let accumTypos = [];
-      setTypoData([]);
-      setBackendTypoWords([]);
+
+      let accumAnalysis =
+        incremental && !activeOptions.analysis && Array.isArray(analysisDataRef.current)
+          ? [...analysisDataRef.current]
+          : [];
+      let accumTypos =
+        incremental && !activeOptions.typo && Array.isArray(typoDataRef.current)
+          ? [...typoDataRef.current]
+          : [];
+
+      if (!incremental || activeOptions.typo) {
+        setTypoData([]);
+        setBackendTypoWords([]);
+      }
 
       try {
         for await (const message of translate(
           text,
           currentMode,
-          controllerRef.current.signal,
+          controller.signal,
           activeOptions,
         )) {
-        if (!message) continue;
+          if (!message) continue;
 
-        const { type_response, data } = message;
+          const { type_response, data } = message;
 
-        if (type_response === "TYPO" && data) {
-          if (data.words && Array.isArray(data.words)) {
-            accumTypos = [...accumTypos, ...data.words];
-            const seen = new Set();
-            const uniqueTypos = [];
-            for (const w of accumTypos) {
-              const key = (w.origin_text || "").toLowerCase();
-              if (!seen.has(key)) {
-                seen.add(key);
-                uniqueTypos.push(w);
+          if (type_response === "TYPO" && data) {
+            fetchedRef.current.typo = true;
+            if (data.words && Array.isArray(data.words)) {
+              accumTypos = [...accumTypos, ...data.words];
+              const seen = new Set();
+              const uniqueTypos = [];
+              for (const w of accumTypos) {
+                const typoKey = (w.origin_text || "").toLowerCase();
+                if (!seen.has(typoKey)) {
+                  seen.add(typoKey);
+                  uniqueTypos.push(w);
+                }
               }
+              setTypoData(uniqueTypos);
+              setBackendTypoWords(uniqueTypos);
             }
-            setTypoData(uniqueTypos);
-            setBackendTypoWords(uniqueTypos);
-          }
-        } else if (type_response === "TRANSLATE" && data) {
-          // Update translation text progressively
-          const newTranslatedText =
-            data.translated_text || accumApiData.data?.translated_text || accumApiData.translated_text || "";
-          accumApiData = {
-            ...accumApiData,
-            translated_text: newTranslatedText,
-            data: {
-              ...accumApiData.data,
-              ...data,
+          } else if (type_response === "TRANSLATE" && data) {
+            fetchedRef.current.translate = true;
+            const newTranslatedText =
+              data.translated_text ||
+              accumApiData.data?.translated_text ||
+              accumApiData.translated_text ||
+              "";
+            accumApiData = {
+              ...accumApiData,
               translated_text: newTranslatedText,
-            },
-          };
-          setApiData({ ...accumApiData });
-
-        } else if (type_response === "ANALYSIS" && data) {
-          // Map analysis tokens → pos_tags (leave meaning empty until VOCAB event arrives)
-          if (data.tokens && Array.isArray(data.tokens)) {
-            const mappedPosTags = data.tokens.map((t) => ({
-              text: t.text,
-              pos: t.pos || "IGNORE",
-              meaning: "", // Do NOT display raw English lemma as meaning!
-              lemma: t.lemma || t.dictionary_form || t.text,
-              sentence: data.original_text || text,
-              tense: data.sentence_info?.tense,
-              sentence_type: data.sentence_info?.form_type,
-            }));
-            accumApiData = {
-              ...accumApiData,
-              structure: data.structure || accumApiData.structure,
-              pos_tags: [
-                ...accumApiData.pos_tags,
-                ...mappedPosTags,
-              ],
-            };
-            setApiData({ ...accumApiData });
-          }
-
-          // Build SentenceAnalysis items
-          if (data.sentence_info) {
-            const rawTense = data.sentence_info.tense;
-            const tenseVal = (!rawTense || rawTense === "Unknown") ? "Không xác định" : rawTense;
-
-            const rawComplexity = data.sentence_info.complexity;
-            const complexityVal = (!rawComplexity || rawComplexity === "Unknown") ? "Không xác định" : rawComplexity;
-
-            const rawVoice = data.sentence_info.voice;
-            const voiceVal = (!rawVoice || rawVoice === "Unknown") ? "unknown" : rawVoice.toLowerCase();
-
-            const analysisItem = {
-              sentence: data.original_text || text,
-              tense: {
-                tense: tenseVal,
-                signal_words: [],
+              data: {
+                ...accumApiData.data,
+                ...data,
+                original_text: text,
+                translated_text: newTranslatedText,
               },
-              sentence_types: [{ type: complexityVal, signal_words: [] }],
-              voice: voiceVal,
-              is_negative:
-                data.sentence_info.rule_explanation?.toLowerCase().includes("phủ định") ||
-                false,
-              is_question: data.sentence_info.form_type === "Interrogative",
-              rule_explanation: data.sentence_info.rule_explanation,
-              structure: data.structure,
-            };
-            accumAnalysis = [...accumAnalysis, analysisItem];
-            setAnalysisData([...accumAnalysis]);
-          }
-
-        } else if (type_response === "VOCAB" && data) {
-          setIsVocabLoading(false);
-          const vocabs = data.vocabularies || [];
-          if (Array.isArray(vocabs) && vocabs.length > 0) {
-            const vocabMap = new Map();
-            vocabs.forEach((v) => {
-              if (v.word) {
-                vocabMap.set(v.word.toLowerCase(), v);
-              }
-            });
-            const updatedPos = accumApiData.pos_tags.map((t) => {
-              const vItem =
-                vocabMap.get(t.text.toLowerCase()) ||
-                vocabMap.get((t.lemma || "").toLowerCase());
-              if (vItem) {
-                return {
-                  ...t,
-                  meaning: vItem.contextual_meaning || "",
-                  definition: vItem.concept_definition || "",
-                  definition_vi: vItem.definition_vi || "",
-                  example: vItem.simple_example || "",
-                  synonyms: vItem.synonyms || [],
-                  antonyms: vItem.antonyms || [],
-                  ipa: vItem.ipa || "",
-                };
-              }
-              return t;
-            });
-            accumApiData = {
-              ...accumApiData,
-              pos_tags: updatedPos,
-              vocabularies: vocabs,
             };
             setApiData({ ...accumApiData });
+          } else if (type_response === "ANALYSIS" && data) {
+            fetchedRef.current.analysis = true;
+            if (data.tokens && Array.isArray(data.tokens)) {
+              const mappedPosTags = data.tokens.map((t) => ({
+                text: t.text,
+                pos: t.pos || "IGNORE",
+                meaning: "",
+                lemma: t.lemma || t.dictionary_form || t.text,
+                sentence: data.original_text || text,
+                tense: data.sentence_info?.tense,
+                sentence_type: data.sentence_info?.form_type,
+              }));
+              const combinedPos = mergeVocabIntoPosTags(
+                [...accumApiData.pos_tags, ...mappedPosTags],
+                accumApiData.vocabularies,
+              );
+              accumApiData = {
+                ...accumApiData,
+                structure: data.structure || accumApiData.structure,
+                pos_tags: combinedPos,
+              };
+              setApiData({ ...accumApiData });
+            }
+
+            if (data.sentence_info) {
+              const rawTense = data.sentence_info.tense;
+              const tenseVal =
+                !rawTense || rawTense === "Unknown"
+                  ? "Không xác định"
+                  : rawTense;
+
+              const rawComplexity = data.sentence_info.complexity;
+              const complexityVal =
+                !rawComplexity || rawComplexity === "Unknown"
+                  ? "Không xác định"
+                  : rawComplexity;
+
+              const rawVoice = data.sentence_info.voice;
+              const voiceVal =
+                !rawVoice || rawVoice === "Unknown"
+                  ? "unknown"
+                  : rawVoice.toLowerCase();
+
+              const analysisItem = {
+                sentence: data.original_text || text,
+                tense: {
+                  tense: tenseVal,
+                  signal_words: [],
+                },
+                sentence_types: [{ type: complexityVal, signal_words: [] }],
+                voice: voiceVal,
+                is_negative:
+                  data.sentence_info.rule_explanation
+                    ?.toLowerCase()
+                    .includes("phủ định") || false,
+                is_question: data.sentence_info.form_type === "Interrogative",
+                rule_explanation: data.sentence_info.rule_explanation,
+                structure: data.structure,
+              };
+              accumAnalysis = [...accumAnalysis, analysisItem];
+              setAnalysisData([...accumAnalysis]);
+            }
+          } else if (type_response === "VOCAB" && data) {
+            fetchedRef.current.vocab = true;
+            const vocabs = data.vocabularies || [];
+            if (Array.isArray(vocabs) && vocabs.length > 0) {
+              const mergedVocabs = mergeVocabList(
+                accumApiData.vocabularies,
+                vocabs,
+              );
+              const updatedPos = mergeVocabIntoPosTags(
+                accumApiData.pos_tags,
+                mergedVocabs,
+              );
+              accumApiData = {
+                ...accumApiData,
+                pos_tags: updatedPos,
+                vocabularies: mergedVocabs,
+              };
+              setApiData({ ...accumApiData });
+            }
           }
         }
-      }
-    } catch (err) {
-      if (err.name === "AbortError") return;
-      setError(err.message || "Đã xảy ra lỗi khi dịch");
-    } finally {
-      setIsLoading(false);
-      setIsVocabLoading(false);
-    }
-  }, [showAnalysis, showResultDetails, showTypoSuggestions]);
 
-  // Debounced auto-translate on input, mode, or option change
+        // Stream completed cleanly: mark all requested options as fetched
+        if (fetchedRef.current.key === key) {
+          fetchedRef.current = {
+            key,
+            translate:
+              fetchedRef.current.translate || Boolean(activeOptions.translate),
+            analysis:
+              fetchedRef.current.analysis || Boolean(activeOptions.analysis),
+            vocab: fetchedRef.current.vocab || Boolean(activeOptions.vocab),
+            typo: fetchedRef.current.typo || Boolean(activeOptions.typo),
+            stats: fetchedRef.current.stats || Boolean(activeOptions.stats),
+          };
+        }
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        setError(err.message || "Đã xảy ra lỗi khi dịch");
+      } finally {
+        if (controllerRef.current === controller) {
+          inFlightRef.current = {
+            key: "",
+            translate: false,
+            analysis: false,
+            vocab: false,
+            typo: false,
+            stats: false,
+          };
+          setIsLoading(false);
+          setIsVocabLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  // Smart translate trigger: debounces text/mode changes, and skips/incrementally fetches option changes
   useEffect(() => {
-    const timer = setTimeout(
-      () => handleTranslate(inputText, JSON.parse(mode)),
-      DEBOUNCE_MS,
-    );
+    const parsedMode = JSON.parse(mode);
+    const trimmedText = inputText.trim();
+    const requestKey = `${trimmedText}::${mode}`;
+
+    if (!trimmedText) {
+      if (controllerRef.current) {
+        controllerRef.current.abort();
+      }
+      fetchedRef.current = {
+        key: "",
+        translate: false,
+        analysis: false,
+        vocab: false,
+        typo: false,
+        stats: false,
+      };
+      inFlightRef.current = {
+        key: "",
+        translate: false,
+        analysis: false,
+        vocab: false,
+        typo: false,
+        stats: false,
+      };
+      const resetTimer = setTimeout(() => {
+        setApiData(null);
+        setAnalysisData(null);
+        setTypoData([]);
+        setBackendTypoWords([]);
+        setError(null);
+        setIsLoading(false);
+        setIsVocabLoading(false);
+      }, 0);
+      return () => clearTimeout(resetTimer);
+    }
+
+    const needAnalysis = Boolean(showResultDetails || showAnalysis);
+    const needVocab = Boolean(showResultDetails || showAnalysis);
+    const needTypo =
+      Boolean(showTypoSuggestions) && parsedMode.source_lang === "en";
+
+    const isSameInput = fetchedRef.current.key === requestKey;
+
+    if (isSameInput) {
+      const hasOrFetching = (opt) =>
+        Boolean(fetchedRef.current[opt]) ||
+        (inFlightRef.current.key === requestKey &&
+          Boolean(inFlightRef.current[opt]));
+
+      const missingAnalysis = needAnalysis && !hasOrFetching("analysis");
+      const missingVocab = needVocab && !hasOrFetching("vocab");
+      const missingTypo = needTypo && !hasOrFetching("typo");
+
+      if (!missingAnalysis && !missingVocab && !missingTypo) {
+        return;
+      }
+
+      const needTranslateForViEn =
+        parsedMode.source_lang === "vi" && (missingAnalysis || missingVocab);
+      const keepInFlight = inFlightRef.current.key === requestKey;
+
+      handleTranslate(
+        inputText,
+        parsedMode,
+        {
+          translate: !fetchedRef.current.translate || needTranslateForViEn,
+          analysis:
+            missingAnalysis ||
+            (keepInFlight && inFlightRef.current.analysis && !fetchedRef.current.analysis),
+          vocab:
+            missingVocab ||
+            (keepInFlight && inFlightRef.current.vocab && !fetchedRef.current.vocab),
+          typo:
+            missingTypo ||
+            (keepInFlight && inFlightRef.current.typo && !fetchedRef.current.typo),
+          stats: !fetchedRef.current.stats,
+        },
+        { incremental: true, key: requestKey },
+      );
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      handleTranslate(
+        inputText,
+        parsedMode,
+        {
+          translate: true,
+          analysis: needAnalysis,
+          vocab: needVocab,
+          typo: needTypo,
+          stats: true,
+        },
+        { incremental: false, key: requestKey },
+      );
+    }, DEBOUNCE_MS);
+
     return () => clearTimeout(timer);
   }, [
     inputText,
@@ -299,16 +550,39 @@ export function useTranslate() {
   ]);
 
   const clearInput = useCallback(() => {
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+    }
+    fetchedRef.current = {
+      key: "",
+      translate: false,
+      analysis: false,
+      vocab: false,
+      typo: false,
+      stats: false,
+    };
     setInputText("");
     setApiData(null);
     setAnalysisData(null);
     setTypoData([]);
     setBackendTypoWords([]);
     setError(null);
+    setIsLoading(false);
     setIsVocabLoading(false);
   }, []);
 
   const changeMode = useCallback((newMode) => {
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+    }
+    fetchedRef.current = {
+      key: "",
+      translate: false,
+      analysis: false,
+      vocab: false,
+      typo: false,
+      stats: false,
+    };
     setMode(JSON.stringify(newMode));
     setInputText("");
     setApiData(null);
@@ -316,6 +590,7 @@ export function useTranslate() {
     setTypoData([]);
     setBackendTypoWords([]);
     setError(null);
+    setIsLoading(false);
     setIsVocabLoading(false);
   }, []);
 
@@ -323,8 +598,8 @@ export function useTranslate() {
     setInputText((prev) => replaceWordInText(prev, originText, replacementWord));
     setTypoData((prev) =>
       prev.filter(
-        (item) => item.origin_text.toLowerCase() !== originText.toLowerCase()
-      )
+        (item) => item.origin_text.toLowerCase() !== originText.toLowerCase(),
+      ),
     );
   }, []);
 
@@ -343,8 +618,8 @@ export function useTranslate() {
   const dismissTypoSuggestion = useCallback((originText) => {
     setTypoData((prev) =>
       prev.filter(
-        (item) => item.origin_text.toLowerCase() !== originText.toLowerCase()
-      )
+        (item) => item.origin_text.toLowerCase() !== originText.toLowerCase(),
+      ),
     );
   }, []);
 
@@ -357,15 +632,7 @@ export function useTranslate() {
   const cancelBackendTypo = useCallback(() => {
     setBackendTypoWords([]);
     setTypoData([]);
-    // Tiến hành dịch mà không có typo
-    handleTranslate(inputText, JSON.parse(mode), {
-      translate: true,
-      analysis: Boolean(showAnalysis),
-      vocab: Boolean(showResultDetails),
-      typo: false,
-      stats: true,
-    });
-  }, [inputText, mode, showAnalysis, showResultDetails, handleTranslate]);
+  }, []);
 
   return {
     inputText,

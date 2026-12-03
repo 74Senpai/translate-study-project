@@ -1,9 +1,6 @@
 import {
   Loader2,
   BookOpen,
-  Sparkles,
-  Tag,
-  HelpCircle,
   Layers,
 } from "lucide-react";
 
@@ -15,19 +12,22 @@ export default function SentenceAnalysis({
   analysis,
   vocabularies = [],
   isVocabLoading = false,
+  showGrammar = true,
+  showVocab = true,
 }) {
-  if (
-    (!analysis || analysis.length === 0) &&
-    !isVocabLoading &&
-    vocabularies.length === 0
-  ) {
+  const hasGrammar = Boolean(showGrammar && analysis && analysis.length > 0);
+  const hasVocabSection = Boolean(
+    showVocab && (isVocabLoading || (vocabularies && vocabularies.length > 0)),
+  );
+
+  if (!hasGrammar && !hasVocabSection) {
     return null;
   }
 
   return (
     <section className="flex flex-col gap-6">
       {/* Grammar Analysis Block */}
-      {analysis && analysis.length > 0 && (
+      {hasGrammar && (
         <div className="flex flex-col gap-3">
           <label className="block text-[0.7rem] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
             <Layers className="w-3.5 h-3.5 text-blue-500" />
@@ -182,7 +182,8 @@ export default function SentenceAnalysis({
       )}
 
       {/* Vocabulary Analysis Section */}
-      <div className="flex flex-col gap-3">
+      {hasVocabSection && (
+        <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <label className="block text-[0.7rem] font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
             <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
@@ -332,7 +333,8 @@ export default function SentenceAnalysis({
             ))}
           </div>
         )}
-      </div>
+        </div>
+      )}
     </section>
   );
 }
